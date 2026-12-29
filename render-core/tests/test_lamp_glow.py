@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """AC-11-4, TH-50: lamps that are on glow for the camera only ("keep-archglow", Plan 4 spec section 12). Every
 `lights.point[]` entry stays the sphere light renderer 0.4.0 made of it; a cover's glass is drawn as before and the glass
 the light leaves through also glows, for the camera only; a bulb-kind source shows a small bulb that every other ray goes

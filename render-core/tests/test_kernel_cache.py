@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Where LuxCore's kernel cache goes (sunroom_render.kernel_cache, P3-4 §5.4). Windows is played on Linux with
 `platform="win32"`, a dict as the environment and folders whose names have spaces and non-ASCII letters."""
 import ast

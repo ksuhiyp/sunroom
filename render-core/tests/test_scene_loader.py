@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Scene builder: contract package -> LuxCore scene. Building needs no GPU; tests read the scene back with ToProperties()."""
 import dataclasses
 import io

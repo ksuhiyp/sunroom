@@ -1,7 +1,7 @@
 # Brief: how much of Example7's dusk wall light comes from the lamps (Phase 2 Plan 6 design recon)
 
 You are doing a measurement for a design discussion. Nothing goes into git and no file under the repo changes.
-Repo: `/home/suhayb/repos/sh3d` (read `CLAUDE.md` rows "Clean check" and "Render a scene (CLI)").
+Repo: `~/repos/sh3d` (read `CLAUDE.md` rows "Clean check" and "Render a scene (CLI)").
 LuxCore Java/vendor sources are ISO-8859-1: use `grep -a` on them.
 
 ## The question
@@ -14,9 +14,9 @@ lamps, against the sky, at dusk** — and what the automatic exposure does to it
 
 ## Inputs
 
-- Package: `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636/example7-dusk/gpu/scene.sh3d_render.json`
+- Package: `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636/example7-dusk/gpu/scene.sh3d_render.json`
   (+ `scene.glb`). Copy it to a fresh run folder first, never render in place:
-  `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-dusk-groups-<yyyyMMdd-HHmmss>/`.
+  `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-dusk-groups-<yyyyMMdd-HHmmss>/`.
 - That folder's `final.npz` and `final.png`/`gpu-auto.png`/`gpu-fixed.png` (one level up) are what the owner saw.
 - The installed Windows renderer (0.6.0, same as repo main) and its Python: see how `render-core/tools/clean_check.py`
   finds and runs them (`work()`, `render()`, `powershell()`), and how `work()` patches `RenderJob._settings` at runtime.
@@ -39,7 +39,7 @@ lamps, against the sky, at dusk** — and what the automatic exposure does to it
    last one so the renderer's own reads still work). Check in the log/outputs that each group is non-empty where expected
    and that the groups sum to the RGB output (within noise) — that is your proof the split is right.
    Use a GPU lock so another agent's renders don't overlap yours: wrap each render command in
-   `flock /tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/gpu.lock <command>`.
+   `flock /tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/gpu.lock <command>`.
 3. Measure, in linear radiance (Rec.709 Y) per group: the crop box; inside it, the plain wall (exclude the doorway opening
    and the picture frame — pick boxes by looking at the image) and the doorway opening separately; the whole frame
    excluding the window/sky pixels. Report each group's share of the total.
@@ -56,7 +56,7 @@ lamps, against the sky, at dusk** — and what the automatic exposure does to it
 
 ## Report
 
-Write `/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/plan6-dusk-report.md`:
+Write `/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/plan6-dusk-report.md`:
 the lights that are on, the method (how groups were set, the sum check), a table of shares per region, the exposure
 figures, the image paths, render time, and anything surprising. Plain sentences, figures with their units. Your final
 message to the coordinator: at most 10 lines with the headline numbers and the report path.

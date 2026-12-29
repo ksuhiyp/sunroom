@@ -1,0 +1,40 @@
+name: Report a problem
+description: Something in GPU Photo does not work or looks wrong
+body:
+  - type: markdown
+    attributes:
+      value: "Issues are public: anyone can read this report and download what you attach. To keep your support file private, email it to suhaybapps@gmail.com instead."
+  - type: input
+    id: sh3d
+    attributes:
+      label: Sweet Home 3D version
+      description: See Help, then About.
+      placeholder: "7.6.1"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11, or your Linux distribution
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      description: GPU Photo's top line names it, with its driver.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw. Copy any message.
+    validations:
+      required: true
+  - type: textarea
+    id: support
+    attributes:
+      label: Support file
+      description: In GPU Photo, click "Support file…", save the zip, then drop it here. Anyone can download it.

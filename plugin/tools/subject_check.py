@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The subject check of the eye-verdict bank's boxes (AC-41-2; Phase 2 Plan 9 spec §4.1). A box's subject is what the
 question asks the viewer to look at. A MEASURED kind is checked here against the case's own layers: the share of the
 box's pixels that show it must reach `shareMin`, or the question would ask about something the box does not hold. A

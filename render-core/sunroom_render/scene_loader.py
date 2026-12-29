@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Builds a LuxCore scene from a scene-contract package (docs/scene-contract.md sections 5 to 8).
 
 Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`, one mesh per primitive: no mesh files;

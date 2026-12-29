@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Denoising (AC-20-1, UC-20): High with and without OIDN, each against a reference at 4 x High's samples.
 
     render-core/.venv/bin/python render-core/tools/denoise_check.py [--run FOLDER] [--case NAME]

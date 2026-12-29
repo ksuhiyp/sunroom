@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Timed GPU checks of the installed Windows renderer, run from WSL (M1: AC-04-1, AC-06-1, AC-07-1).
 
     render-core/.venv/bin/python render-core/tools/win_e2e.py [--install DIR] [--jobs DIR] [--keep]

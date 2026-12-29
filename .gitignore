@@ -26,3 +26,6 @@ __pycache__/
 .pytest_cache/
 graphify-out/
 render-core/dist/
+
+# .github/ is tracked: this overrides a global ignore (core.excludesFile) that excludes it
+!.github/

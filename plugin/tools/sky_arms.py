@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The sky arms (CW6, BL-165; Phase 2 Plan 9 spec §4.1 "The two-arm measurement", §4.2 the decision): does the light of the
 sky move the shade's colour against the sunlit floor enough to be seen? A measuring tool, not product code.
 

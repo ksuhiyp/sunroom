@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Stop-glass spike driver (WSL side; run with render-core/.venv/bin/python). Copies each case package into the run
 folder once, works out per glow primitive the shadow factor archglass gives today, renders every variant on the Windows
 GPU under the GPU lock with worker.py, and moves the outputs into <run>/<case>/<variant>/.
@@ -18,8 +19,8 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 LOCK = HERE.parent / "gpu.lock"
-COMPARE = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare")
-PYTHON = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/renderer/python/python.exe")
+COMPARE = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare")
+PYTHON = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/renderer/python/python.exe")
 CAL = COMPARE / "20261126-004750-calibration"
 CASES = {
     "e7-day": COMPARE / "20261126-005636/example7-lamps-day/gpu/scene.sh3d_render.json",

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Where LuxCore keeps its GPU kernel cache (P3-4 §5.4, AC-04-3, BL-033).
 
 On Windows LuxCore 2.10.1 puts `luxcorerender.org` under the process's TMP or TEMP, which a Temp clean-up empties, so

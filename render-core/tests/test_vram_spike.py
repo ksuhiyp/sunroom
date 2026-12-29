@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/vram_spike.py (P3-3 Task 1, AC-09-2, BL-024): the memory model's fit, pure (no LuxCore, no GPU). The fit
 recovers the figures a synthetic grid was made from, its reserve makes every prediction cover its measurement, and the
 stop criterion names each job the model under-predicts or over-predicts by more than max(512 MB, 10 % of its need)."""

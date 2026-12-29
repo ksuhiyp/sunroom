@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/clean_check.py's numbers (UC-20): the speckle count and the grain, the same as the plugin's ImageMetrics, and
 gridPeak, on drawn images; measuring a render folder, dark or incomplete; and its settings."""
 import math

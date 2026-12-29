@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The bright-point bar for the four calibration lamp homes (Phase 2 Plan 5 Task 6, spec §4, UC-41, AC-11-4): a calibration run's
 GPU jobs against the earlier run's, with the definition of the summary's `emitters` (`compare.against_previous`).
 
@@ -21,8 +22,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "plugin" / "tools"))
 import compare  # noqa: E402
 
-RUN = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-004750-calibration")
-PREVIOUS = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-023213-calibration")
+RUN = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-004750-calibration")
+PREVIOUS = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-023213-calibration")
 HOMES = ("calib-lamp-bare", "calib-lamp-glass", "calib-lamp-glass-opaque", "calib-lamp-shade")
 BAR = 0.90  # the emitter pixels' mean at least this share of the previous run's (spec §4)
 

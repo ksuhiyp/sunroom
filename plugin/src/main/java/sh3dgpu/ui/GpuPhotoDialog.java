@@ -860,7 +860,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       String userHome = System.getProperty("user.home");
       SupportFile.Inputs inputs = new SupportFile.Inputs(SunroomFolders.logsRoot(System.getenv(), userHome),
           SunroomFolders.jobsRoot(System.getenv(), userHome, System.getProperty(SunroomFolders.JOBS_PROPERTY)),
-          userHome, supportAbout(), SupportFile.systemNvidiaSmi());
+          userHome, System.getProperty("user.name"), supportAbout(), SupportFile.systemNvidiaSmi());
       supportWindow = new SupportWindow(this, labels, inputs, this::supportAbout, supportChooser);
       supportWindow.setVisible(true);
     } catch (Throwable thrown) {   // a path no system can make, a window that cannot be built

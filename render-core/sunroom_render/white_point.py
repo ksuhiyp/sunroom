@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The white point and the incident meter (spec §5.2, §5.3), from LuxCore's raw ALBEDO, DIRECT_DIFFUSE and EMISSION
 film outputs, and by day INDIRECT_DIFFUSE (Plan 4 spec §5.5).
 

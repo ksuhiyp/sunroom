@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The window view's figures (look rules EX2 and MT7; Phase 2 Plan 9 spec sections 3.1 and 3.2) of a comparison run against
 an older one. A measuring tool, not product code; Task 13 reads the GPU comparison runs with it.
 

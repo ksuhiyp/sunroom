@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The NVIDIA driver version LuxCore's GPU kernels were last started with (P3-5 §5.7, AC-04-3, BL-234), in
 `driver.json`. A driver update empties NVIDIA's own caches while LuxCore still says its kernels are cached, so the first
 render takes about two minutes: a record that names another driver, or none, tells a job to say `preparing-gpu` and

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Render jobs: devices, frames, stop, final images, the CLI. CPU renders of tiny fixtures; one GPU test."""
 import errno
 import hashlib

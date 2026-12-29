@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 Task 11A, [TH-50] over several seeds (adapted from docs/audit/lamps-lit/stop-glass/seeds.py): for a home's patches,
 glow on over glow off (V1/V0, each pair of one seed) at the calibration run's own render (the default seed) and at the seeds
 rendered into FOLDER; the mean and spread, against `checks.lampLightChangeMax`.

@@ -23,13 +23,13 @@ Binding where the spec is silent: `CLAUDE.md` (hard rules, requirement IDs, Comm
 Set up the worktree (memory `sh3d-worktree-setup`):
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 git worktree add -b phase2-plan3-eye-look .claude/worktrees/phase2-plan3-eye-look main
-ln -s /home/suhayb/repos/sh3d/vendor .claude/worktrees/phase2-plan3-eye-look/vendor
-ln -s /home/suhayb/repos/sh3d/.venv .claude/worktrees/phase2-plan3-eye-look/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan3-eye-look/golden/scenes
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
+ln -s ~/repos/sh3d/vendor .claude/worktrees/phase2-plan3-eye-look/vendor
+ln -s ~/repos/sh3d/.venv .claude/worktrees/phase2-plan3-eye-look/.venv
+ln -s ~/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan3-eye-look/golden/scenes
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
 cd .claude/worktrees/phase2-plan3-eye-look
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py   # all pass, the GPU test skipped
@@ -42,12 +42,12 @@ Then move into the worktree with EnterWorktree, by path.
 **Teardown, after the merge only.** Remove the symlinks by their literal paths first:
 
 ```bash
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/vendor
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/.venv
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/scenes
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
-cd /home/suhayb/repos/sh3d
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/vendor
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/.venv
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/scenes
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
+cd ~/repos/sh3d
 git worktree remove .claude/worktrees/phase2-plan3-eye-look
 git branch -d phase2-plan3-eye-look
 ```
@@ -70,7 +70,7 @@ git branch -d phase2-plan3-eye-look
 **Verdicts**
 - Verdicts are coordinator steps (Tasks 16–18), never subagent work. Ask them with AskUserQuestion, up to 4 questions per call.
 - Each question stands on its own: the rule ID, what to look at, and one line each on what pass and fail look like.
-- Each question carries the page's complete Windows path for Win+R, e.g. `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261123-101500\look\1-colour.html`. Never a partial name.
+- Each question carries the page's complete Windows path for Win+R, e.g. `%LOCALAPPDATA%\Sunroom\compare\20261123-101500\look\1-colour.html`. Never a partial name.
 - If a free-text answer asks a question or reports a finding, answer it, then ask the same verdict again. Never record it as an option he did not pick.
 
 **Commits:**
@@ -829,7 +829,7 @@ It can run in parallel with Tasks 2–14. Commit it before Task 16.
 - [ ] **Step 2: Build the pages.** Run `render-core/.venv/bin/python plugin/tools/look_pages.py <run>`. Expected: the JSON with the page paths and the key's path. Every page opens offline.
 - [ ] **Step 3: Viewing conditions** (coordinator). Ask one question: "Before you judge: Windows Night light off, HDR off, the monitor in sRGB mode, the pages in Edge or Chrome. Ready?" Options: **Ready** / **Can't turn HDR off** / **Can't find an sRGB mode** / **Something else** (free text). Record the answer with the verdicts.
 - [ ] **Step 4: Curve round** (coordinator).
-  - One question per numbered pair on `curve-round.html`: "Pair N (<case>, <what the crop shows>, rule <ID>): which side looks more like the real room to your eye? Page: `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<run>\look\curve-round.html`". Options: **Left** / **Right** / **Can't tell**. Up to 4 per call.
+  - One question per numbered pair on `curve-round.html`: "Pair N (<case>, <what the crop shows>, rule <ID>): which side looks more like the real room to your eye? Page: `%LOCALAPPDATA%\Sunroom\compare\<run>\look\curve-round.html`". Options: **Left** / **Right** / **Can't tell**. Up to 4 per call.
   - Tally the answers against `curve-round-key.json`. Neutral ships only if it wins more pairs than AgX; a tie, or a majority of "Can't tell", ships AgX.
   - Tell Suhayb which side was which, then record the pairs, his answers and the result.
 - [ ] **Step 5: Switch to Neutral, only if it won.** **Model: opus.**
@@ -847,7 +847,7 @@ It can run in parallel with Tasks 2–14. Commit it before Task 16.
 - [ ] **Step 1: List the questions in `<run>\verdicts.json`.**
   - Include every EYE rule, and every MATERIAL, SAMPLING or SCENE rule that no script in this plan checks. TONE rules come first.
   - For each rule: its page and anchor, plus one line each on what pass and fail look like, taken from the rulebook.
-- [ ] **Step 2: Ask the questions**, up to 4 per call: "<ID> <title>. Open `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<run>\look\<page>.html#<ID>`. Pass: <…>. Fail: <…>. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**, with free text for notes.
+- [ ] **Step 2: Ask the questions**, up to 4 per call: "<ID> <title>. Open `%LOCALAPPDATA%\Sunroom\compare\<run>\look\<page>.html#<ID>`. Pass: <…>. Fail: <…>. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**, with free text for notes.
   - For "Can't tell", add a better crop to `look_crops.json`, rebuild the page and ask once more in this round.
   - If the answer is still "Can't tell", record it. It does not block spec §8.
 - [ ] **Step 3: Record the verdicts** in `verdicts.json`: rule, owner, verdict, crop path, note. Task 19 writes the table into the log.

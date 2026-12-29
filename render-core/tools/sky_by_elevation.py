@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """LuxCore's own sky by sun elevation (AC-12-3, TH-11; design §6.5): k(e) = Y(e) / Y(45 deg), the rows of
 `sky.elevationFactors` in `config/tunables.json`.
 

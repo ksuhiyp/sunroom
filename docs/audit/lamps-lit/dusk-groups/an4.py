@@ -1,7 +1,8 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 import sys, json
 import numpy as np
-S='/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
+S='/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
 RUN=open(S+'runpath.txt').read().strip()
 g=np.load(RUN+'/dusk-seed2/groups.npz'); pos=g['position']
 d=json.load(open(RUN+'/dusk/scene.sh3d_render.json'))

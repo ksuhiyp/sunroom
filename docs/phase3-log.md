@@ -213,7 +213,7 @@ a screenshot.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y <repo>\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -221,12 +221,12 @@ a screenshot.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
    Then start Sweet Home 3D (Start menu → **Sweet Home 3D**) and open a home you have saved: **File → Open…** →
-   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home does; the steps below say “the home”).
+   `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d` (any saved home does; the steps below say “the home”).
    Verdict, the listing:
    - a) a second `Sunroom-*.sh3p` is listed, or the copy failed (delete the extra one the same way and list again)
    - b) it shows `Sunroom-0.5.0.sh3p` and no other `Sunroom-*.sh3p`, and the home is open
@@ -279,7 +279,7 @@ a screenshot.
    `echo %TEMP%\sunroom-support-check`; PowerShell: `New-Item -ItemType Directory
    "$env:TEMP\sunroom-support-check"` (it prints the full path). If it says the folder already exists, it is left from an
    earlier check: remove it with the cleanup commands at the end of this step first. Write the full path down (it is
-   like `C:\Users\Suhayb\AppData\Local\Temp\sunroom-support-check`).
+   like `%LOCALAPPDATA%\Temp\sunroom-support-check`).
 
    In GPU Photo click **Support file…** (at the right of the **Device:** row). A window opens.
    First read it: it lists the files the zip will hold, and says “Last job: <home>, <time>”, the newest job when the
@@ -317,11 +317,11 @@ a screenshot.
    Get-ChildItem "$env:TEMP\sunroom-support-check\sunroom-support-*.zip" | ForEach-Object { Expand-Archive -Force $_.FullName "$env:TEMP\sunroom-support-check\unzipped" }
    Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File | ForEach-Object FullName
    Get-Content "$env:TEMP\sunroom-support-check\unzipped\about.txt"
-   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern 'Users\Suhayb','Users\\Suhayb' -List | ForEach-Object Path
+   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern "Users\$env:USERNAME","Users\\$env:USERNAME" -List | ForEach-Object Path
    ```
 
-   The last command prints the names of the text files that still hold your user folder (written `Users\Suhayb`, or
-   `Users\\Suhayb` in a JSON file): it should print nothing.
+   The last command prints the names of the text files that still hold your user folder (written `Users\<user>`, or
+   `Users\\<user>` in a JSON file): it should print nothing.
    Verdict, the content:
    - a) a file the window listed is not in the zip, or one it did not list is (write which)
    - b) the files are the ones the window listed (`about.txt`, `nvidia-smi.txt`, `logs\renderer-stderr.log`,
@@ -491,7 +491,7 @@ send a screenshot.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y <repo>\plugin\build\libs\Sunroom-0.6.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -499,7 +499,7 @@ send a screenshot.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\plugin\build\libs\Sunroom-0.6.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -525,7 +525,7 @@ send a screenshot.
 
 4. **Three views in a saved home.** You do not need to save the home. If it already has saved views, they are listed
    too in the window: untick them in step 5.
-   1. Click **File → Open…** and open `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home with rooms does).
+   1. Click **File → Open…** and open `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d` (any saved home with rooms does).
    2. Click **3D view → Store point of view…**, name it `One`, click **OK**.
    3. Click **3D view → Virtual visit**, then turn or walk to another spot.
    4. Click **3D view → Store point of view…**, name it `Two`, click **OK**.
@@ -548,7 +548,7 @@ send a screenshot.
 
    In the window untick `Two` (and any view that is not `One` or `Three`), choose **Draft**, keep **PNG**, and click
    **Render…**. In the folder chooser type the folder's full path in the name box
-   (`C:\Users\Suhayb\Pictures\sunroom-pov-check`) and click **Choose**. While it renders, try to untick a view and to
+   (`%USERPROFILE%\Pictures\sunroom-pov-check`) and click **Choose**. While it renders, try to untick a view and to
    change the size.
    Verdict, while it runs:
    - a) the list, size or quality could be changed (write which)
@@ -1166,14 +1166,14 @@ screenshot.
    CMD (one line; "Could Not Find" from it means there was no old file):
 
    ```
-   if exist "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
+   if exist "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
    PowerShell:
 
    ```
-   $src = "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
+   $src = "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
    if (Test-Path $src) { Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"; Copy-Item -Force $src "$env:APPDATA\eTeks\Sweet Home 3D\plugins\" } else { "The new plugin is not there, so nothing was changed" }
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
@@ -1841,14 +1841,14 @@ Enter):
 
 ```
 del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+copy "<repo>\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
 ```
 
 or in **PowerShell** (Start → type `powershell` → Enter):
 
 ```
 Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-Copy-Item "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+Copy-Item "<repo>\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
 ```
 
 **2. Start the server and Sweet Home 3D.** Open a WSL (Arch) terminal and run this; leave the window open:
@@ -1916,7 +1916,7 @@ PowerShell line) of step 2.
    downloaded and offer the manual route. (The release page it names is not public yet; do not open it.)
 2. Click **Try again**. It should say the same.
 3. Click **Install from a file…** and pick this file (paste the path into the file name box):
-   `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
+   `<repo>\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
 4. Wait for “The renderer is installed.”, click **Close**, then **Render**.
 
    Verdict, “Did the manual route install the renderer and render?”:
@@ -1982,7 +1982,259 @@ python-build-standalone archive (35,356,674 bytes) and checked its SHA-256: in S
 release asset is still to be fetched once the repo is public.
 
 **S3, the rewrite's dry run (`git-filter-repo` 2.47.0): all five checks pass.** 865 commits before and after; the 865
-trees identical; `ksuhiyp@gmail.com` the only address left (656 commits changed, names kept); 23 message lines changed,
+trees identical; `ksuhiyp@gmail.com` the only address left (every id changed; the 656 commits that carried the other address got the new one, names kept); 23 message lines changed,
 each only in commit hashes; the commit map has 865 entries. No replace refs are left or added (the default is
 `delete-no-add`), so old ids do not resolve afterwards. For Task 2: tracked files cite old hashes (440 mentions in 47
 files), which the rewrite does not change.
+
+### The rewrite and the new repository
+
+28 Dec 2026, on main. The real rewrite ran as the dry run had: 867 of 867 commits, the tree sequence identical,
+`ksuhiyp@gmail.com` the only address left, 0 hits of the old work address in headers, messages and tracked files, 23
+message lines changed (only in hashes), 867 entries in `docs/history/commit-map.txt`, no replace refs. A bundle of
+every ref was made first, outside the repo. `ksuhiyp/sunroom` was deleted and created again, private and empty, and
+main pushed (868 commits; 3,132 blobs scanned before the push). Old hashes are not found on GitHub. The decisions are
+in `docs/decisions.md` (28 and 29 Dec).
+
+### Licences and notices
+
+- **By path (REUSE 6.3.0):** `plugin/**` GPL-2.0-or-later, everything else Apache-2.0; 146 headers replaced; `reuse
+  lint` compliant. The renderer inspection found no code copied from Sweet Home 3D or SunFlow.
+- **In each zip:** `renderer/LICENSE` and `renderer/THIRD-PARTY-NOTICES.txt`, built from
+  `render-core/notices/catalogue.json` and the texts beside it: the Python build, every wheel, every native library (a
+  file no row covers fails the build), the libraries linked into pyluxcore (44 from LuxCoreDeps v1.0.0 and 11 of
+  LuxCore's own tree), the written source offer and NVRTC with its terms.
+- **Found on the way:** pyluxcore holds GPL code (JBIG-KIT, Blender header types) on both systems and GNU libiconv
+  (LGPL-2.1) on Linux, hence the source offer; the Linux Python's `_dbm` held Berkeley DB and is left out (R-t6a);
+  numpy's Linux wheel needs nothing more. The offer's source is archived outside the repo (637 MB, 121 files).
+
+### The product changes (plugin 0.9.0) and the texts
+
+- The support window and the "will not start" sentence name the Issues page and the address, and say an issue is public
+  (BL-205 also takes the protocol's words out of the reasons a user reads).
+- The support zip hides every listed spelling of the user's folder and the user's name (BL-202).
+- `Sunroom-Commit` in the `.sh3p`'s manifest.
+- `README.md` for strangers, `docs/user-guide.md`, `docs/release/v0.9.0.md`, the SourceForge ticket text, the issue
+  form and `SECURITY.md` (BL-099). The guide's install steps were written from SH3D's source and have not been clicked
+  through in the app: that is part 2 of the checklist below.
+- **Versions:** renderer 0.15.1 (no code, protocol or image change), plugin 0.9.0, `MIN_RENDERER` "0.15.0".
+
+**R9's "latest SH3D".** 29 Dec 2026: SourceForge's newest desktop release of Sweet Home 3D is 7.6.1 (Windows and
+macOS), which the build and `PluginLoadingIT` already use; the newest Linux bundle is 7.5;
+`sweethome3d.com/history.jsp` lists nothing newer (its top entry is 7.5.2). Nothing further to test against.
+
+### The release files (from commit `99d53dc`, zips)
+
+| File | Bytes | Unpacked | SHA-256 |
+| --- | --- | --- | --- |
+| `sunroom-renderer-0.15.1-windows-x64.zip` | 167,512,486 | 360,081,927 | `89d97f6647bfaad12e0a5cb66302d8f8b09496b592c01f06c6a1211c25e8fd04` |
+| `sunroom-renderer-0.15.1-linux-x86_64.zip` | 230,509,129 | 559,726,227 | `2fa5ffe87ac9439f107981b6d41092ceadd10b93b2fe39b828ea291505719998` |
+
+The pin (`plugin/renderer-pin.json`) names them under `releases/download/v0.9.0/`. `Sunroom-0.9.0.sh3p` is rebuilt
+from the branch's final head before the merge (ruling R-pf3), so its hash is recorded at publishing, in `SHA256SUMS`.
+
+### Test figures
+
+Both GPU runs on 29 Dec 2026, RTX 3070 Ti, driver 621.47, the 0.15.1 zips from a local server, on Suhayb's go.
+
+- **`RendererInstallWinTest`** (Windows, SH3D's Java): exit 0. Download cut at 0.48 s and resumed in 1.17 s, unpack
+  2.00 s, smoke test 4.02 s, cold pre-warm 117.1 s (again 0.5 s), first frame 14.6 s, render 15.5 s (37 samples); done
+  again from the kept zip (unpack 1.85 s, smoke test 2.81 s, swap 0.46 s, pre-warm 0.91 s).
+- **`linux_test.sh`** (Java 1.8.0_202 of SH3D 7.5's bundle, headless, WSL): exit 0. GPU check OK, download 2.17 s,
+  unpack 2.13 s, smoke test 1.06 s, cold pre-warm 128.6 s, `hello` 0.55 s (renderer 0.15.1, OptiX off), first frame
+  1.6 s, Draft done in 2.56 s (21 samples); the user's folders unchanged (15 entries).
+- **Renderer suite, GPU hidden** (ruling R-gpu): 29 Dec, on this branch: 2,378 passed, 1 failed, 1 skipped, 8 deselected (388 s); the failure is the known
+  flake `test_AC_12_3_window_frames_blend_without_a_halo` (`config/gate-flakes.json`), which passed when run alone.
+- **`./gradlew build`:** 29 Dec: successful; 983 unit and 12 integration tests, 0 failed, 0 skipped.
+- **`release_check.py`:** on the built files (29 Dec, commit `4a42355`, with `--assets`): exit 0, all seven repo checks and
+  `forbidden_assets`, `notices` and `assets_match_pin` pass; the assets were `Sunroom-0.9.0.sh3p`, both zips and the
+  manifest. `--tag` has not run: it needs the tag, after the merge. The repo checks pass again on this records commit.
+
+The GPU suite (`-m gpu`) and the other Windows classes were not run for P3-6: the renderer's code is unchanged. The PC
+has crashed in GPU test runs (bugcheck 0x133, 22 and 28 Dec), and finding the cause is in the backlog.
+
+## Suhayb's checklist (P3-6)
+
+**Run these after the release is published:** the repository public and v0.9.0 up as a pre-release. Claude says when.
+They replace P3-5's checklist. Close games and other programs that use the GPU. Claude asks each verdict as a
+multiple-choice question; a screenshot helps when something looks wrong. The commands are given for **CMD** (Start,
+type `cmd`, Enter) and **PowerShell** (Start, type `powershell`, Enter); use one.
+
+The release page is <https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0>.
+
+### Part 1: your own account (the update to renderer 0.15.1 from GitHub)
+
+**1.1** Close every Sweet Home 3D window (**File → Exit**), and any CMD or PowerShell window left from an earlier
+checklist. Remove the old plugin.
+
+CMD:
+
+```
+del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+```
+
+PowerShell:
+
+```
+Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+```
+
+**1.2** In your browser, open the release page and click `Sunroom-0.9.0.sh3p` to download it. Double-click the file in
+your Downloads folder. When Sweet Home 3D says the plug-in was imported, close it completely and start it again from
+the Start menu.
+
+**1.3** Open a home, **Tools → GPU Photo…**. It should say that GPU Photo 0.9.0 needs renderer 0.15.1 and name the
+version installed (0.14.0, or 0.15.0 if you ran P3-5's checklist), with the size line, and **Install renderer…**.
+
+Verdict, "Did GPU Photo offer the update?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.4** Click **Install renderer…**. It downloads about 168 MB from GitHub, checks, unpacks, tests and prepares the
+graphics card. Wait for "The renderer is installed.", then **Close**.
+
+Verdict, "Did the download from GitHub and the install finish?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.5** Choose **Draft**, click **Render**, then **Save…** and save the image as PNG.
+
+Verdict, "Did the render and Save work?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.6** Check the installed version. It should print `0.15.1`.
+
+CMD:
+
+```
+findstr /b "__version__" "%LOCALAPPDATA%\Sunroom\renderer\python\Lib\site-packages\sunroom_render\__init__.py"
+```
+
+PowerShell:
+
+```
+Select-String "^__version__" "$env:LOCALAPPDATA\Sunroom\renderer\python\Lib\site-packages\sunroom_render\__init__.py"
+```
+
+Verdict, "What did it print?":
+- a) 0.15.1
+- b) Another version or an error (write it)
+
+### Part 2: a clean Windows account (R1)
+
+This checks what a stranger gets, and whether the user guide's steps are right for Sweet Home 3D 7.6.1. Follow
+[the guide](user-guide.md) as written, and note anything it says that you do not see.
+
+**2.1** Create a local account (it needs admin rights). **Settings → Accounts → Other users → Add account → I don't
+have this person's sign-in information → Add a user without a Microsoft account**; name it `sunroomtest`. Or, in a CMD
+or PowerShell window **run as administrator** (the same line in both; it asks for a new password):
+
+```
+net user sunroomtest * /add
+```
+
+**2.2** Sign out, and sign in as `sunroomtest`. Sweet Home 3D is installed for all users, so it is there.
+
+**2.3** In the browser, open the release page, download `Sunroom-0.9.0.sh3p` and double-click it, as the guide's
+"Install the plugin" says. Close Sweet Home 3D completely and start it again.
+
+Verdict, "Did the guide's install steps work as written?":
+- a) Pass
+- b) Fail
+- c) A note (write what differed)
+
+**2.4** Make a small home (a room, a piece of furniture), or open one of Sweet Home 3D's examples. **Tools → GPU
+Photo…** should check the graphics card and offer **Install renderer…** with the size line. Install it. The first
+preparation of the graphics card takes about 2 minutes.
+
+Verdict, "Did the renderer install without asking for administrator rights?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.5** Choose **Draft**, **Render**, then **Save…**.
+
+Verdict, "Did you get an image and save it?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.6** Click **Support file…**. The window should name the Issues page and the address, say that an issue is public and
+what stays unhidden, and save the zip. Open `about.txt` in the zip: your account's folder reads `~`.
+
+Verdict, "Is the support window clear, and is the name hidden?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.7** Sign out, sign in as yourself, and delete the account: **Settings → Accounts → Other users → sunroomtest →
+Remove → Delete account and data**. Or, as administrator, `net user sunroomtest /delete` (CMD or PowerShell; this
+leaves its folder under `C:\Users`).
+
+### Part 3: the other Linux machine, no NVIDIA card (R5, R9)
+
+These are Linux terminal commands.
+
+**3.1** Download Sweet Home 3D's Linux bundle (7.5, 64-bit) from <https://www.sweethome3d.com/download.jsp> and
+`Sunroom-0.9.0.sh3p` from the release page, both into `~/Downloads`. Then:
+
+```
+cd ~/Downloads && tar -xzf SweetHome3D-7.5-linux-x64.tgz
+./SweetHome3D-7.5/SweetHome3D ~/Downloads/Sunroom-0.9.0.sh3p
+```
+
+When it says the plug-in was imported, close it and start it again with `./SweetHome3D-7.5/SweetHome3D`.
+
+Verdict, "Did the plugin load, with GPU Photo… in the Tools menu?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**3.2** Open a home, **Tools → GPU Photo…**. It should say "GPU Photo needs an NVIDIA graphics card, and none was
+found", with no download offered, **Render** off, and **Use SH3D photo…**.
+
+Verdict, "Did it say there is no NVIDIA card, before any download?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**3.3** Click **Use SH3D photo…**.
+
+Verdict, "Did Sweet Home 3D's own photo window open?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+### Two short items
+
+**Keep a second copy of the source archive off this PC.** The source offer runs for at least three years, and
+`~/backups/sunroom-source-offer/` (637 MB, 121 files) is the only copy. With a USB drive as `E:` (change the letter),
+and `<distro>` and `<user>` being your WSL distribution and Linux user:
+
+CMD:
+
+```
+robocopy "\\wsl.localhost\<distro>\home\<user>\backups\sunroom-source-offer" "E:\sunroom-source-offer" /E
+```
+
+PowerShell:
+
+```
+Copy-Item -Recurse "\\wsl.localhost\<distro>\home\<user>\backups\sunroom-source-offer" "E:\sunroom-source-offer"
+```
+
+Verdict, "Is there a second copy?":
+- a) Yes
+- b) Not yet
+
+**Look over the public repository page**, <https://github.com/ksuhiyp/sunroom>, signed out or in a private window: the
+README, the licence line, the release, and the **Security** tab's "Report a vulnerability" button.
+
+Verdict, "Is the public page as you want it?":
+- a) Pass
+- b) Fail
+- c) A note (write it)

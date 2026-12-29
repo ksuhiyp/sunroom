@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The daylight check (BL-165, Phase 2 Plan 9, step L1): the cited clear-sky source it compares LuxCore's sun and sky2
 with. `render-core/tools/daylight_source.json` holds the source's diffuse share E_diff / E_glob of horizontal
 illuminance and the CIE xy of the direct, diffuse and global daylight by solar elevation, its turbidity and the band of

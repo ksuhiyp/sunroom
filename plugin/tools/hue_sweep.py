@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The hue sweep (Phase 2 Plan 9, BL-158; plan 2026-12-08 Task 6): how far a coloured bounce moves the white point W.
 
 A synthetic sunlit room, 64 x 64: near-neutral walls (albedo 0.8) lit by a light L as direct light (a shading ramp), and a

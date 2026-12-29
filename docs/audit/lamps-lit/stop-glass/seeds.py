@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """TH-50 patches over several sampler seeds: per seed V1/V0 and V2/V0 (the same seed), their mean and spread."""
 import json
 import sys

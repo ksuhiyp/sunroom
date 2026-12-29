@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Writes the out-of-memory test package of AC-09-2: a scene whose textures need more VRAM than the GPU has.
 
     render-core/.venv/bin/python render-core/tools/make_vram_hog.py OUT_DIR

@@ -60,10 +60,10 @@ the spec's. Executors read both.
   - any address in `*.example.invalid` or `example.com`;
   - addresses inside upstream licence texts (`LICENSES/`, `render-core/notices/texts/`, `plugin/LICENSE`).
 - **Personal-path replacements** in the current files:
-  - `C:\Users\Suhayb` → `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better, in every spelling:
-    `\`, `\\`, `/`, `/mnt/c/Users/Suhayb`;
-  - `/home/suhayb` → `~`;
-  - `\\wsl.localhost\Arch\home\suhayb\repos\sh3d` → `<repo>`.
+  - `C:\Users\<owner>` → `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better, in every spelling:
+    `\`, `\\`, `/`, `/mnt/c/Users/<owner>`;
+  - `/home/<owner>` → `~`;
+  - `\\wsl.localhost\<distro>\home\<owner>\repos\sh3d` → `<repo>`.
 
   Invented test names stay: `Alice`, `Al`, `ABCDEF`, `Name`, `x`.
 - **The "Terms for NVRTC" clause, verbatim.** Suhayb approved this wording with the plan on 28 Dec 2026. Any change made after that
@@ -75,7 +75,7 @@ the spec's. Executors read both.
 
   This renderer includes NVIDIA's CUDA runtime compiler (NVRTC), version 12.8, unmodified. NVRTC is NVIDIA's
   software. It is licensed under the NVIDIA CUDA Toolkit End User License Agreement, whose full text is the
-  License.txt file in the nvidia_cuda_nvrtc_cu12 folder of the renderer's site-packages, and not under the Apache
+  License.txt file in the nvidia_cuda_nvrtc_cu12-12.8.93.dist-info folder of the renderer's site-packages, and not under the Apache
   License 2.0 that covers the rest of the renderer. Using NVRTC means accepting these terms:
 
   - Use NVRTC only as part of this renderer, on a system with an NVIDIA GPU.
@@ -119,8 +119,8 @@ the spec's. Executors read both.
    written `J\u00f6hn` in JSON). Expected: hidden as a whole word only, in each spelling. A name under 3 letters is not
    hidden alone, and the window says so. Test: Task 8, `userNameIsHiddenAsAWholeWordOnly` and
    `aNonAsciiUserNameIsHiddenInItsJsonEscapedSpelling`.
-3. **A personal path in a spelling other than the plain one** (`C:\\Users\\Suhayb`, `C:/Users/Suhayb`,
-   `/mnt/c/Users/Suhayb`, any case). Expected: `release_check.py` finds each spelling. Test: Task 10,
+3. **A personal path in a spelling other than the plain one** (`C:\\Users\\<owner>`, `C:/Users/<owner>`,
+   `/mnt/c/Users/<owner>`, any case). Expected: `release_check.py` finds each spelling. Test: Task 10,
    `test_every_spelling_of_a_personal_path_is_found`.
 4. **GitHub's redirect to a signed URL with encoded characters** (`%2F`, `=` and `&` in the query). Expected: the
    download follows it unchanged and verifies. Test: Task 11, `aRedirectToASignedUrlWithEncodedCharactersIsFollowed`
@@ -252,7 +252,7 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
   and the JSON run records under `docs/audit/`
 - Move: `KICKOFF.md` → `docs/history/KICKOFF.md` (`git mv`)
 
-- [ ] **Step 1: List the hits.** `git grep -n -I -i -E '(home/suhayb|users[\\/]+suhayb|wsl\.localhost[\\/]+arch)'` →
+- [ ] **Step 1: List the hits.** `git grep -n -I -i -E '(home/<owner>|users[\\/]+<owner>|wsl\.localhost[\\/]+arch)'` →
   save the count.
 - [ ] **Step 2: Replace** them as Global Constraints say.
   - CLAUDE.md defines `<repo>` once, in the Commands table: "the repo's folder as Windows sees it, for example
@@ -453,8 +453,8 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
     `assets_match_pin`, `tag`, `links`, `nvrtc_terms`.
 
 - [ ] **Step 1: Write the failing tests**, each check with a pass and a fail case on a temporary git repo or folder:
-  - `test_every_spelling_of_a_personal_path_is_found`: `C:\Users\Suhayb`, `C:\\Users\\Suhayb`, `C:/Users/Suhayb`,
-    `/mnt/c/Users/suhayb`, `/home/suhayb/x`, `\\wsl.localhost\Arch\home\suhayb` are each found. `C:\Users\Alice` is
+  - `test_every_spelling_of_a_personal_path_is_found`: `C:\Users\<owner>`, `C:\\Users\\<owner>`, `C:/Users/<owner>`,
+    `/mnt/c/Users/<owner>`, `/home/<owner>/x`, `\\wsl.localhost\<distro>\home\<owner>` are each found. `C:\Users\Alice` is
     allowed.
   - `test_an_email_outside_the_allow_list_fails`; `test_an_email_in_an_upstream_licence_text_passes`.
   - `test_the_forbidden_string_in_a_commit_header_a_file_or_an_old_blob_fails`.
@@ -608,12 +608,20 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
 
 - [ ] **Step 1: Final review and fix wave.** The whole-branch review runs on opus, followed by its fix wave. If
   `plugin/` changed after Task 12, rebuild the `.sh3p` and copy it into the assets folder. If a `WATCHED` path
-  changed, rebuild the zips and the pin, which means a new Task 12 Step 3 commit. Then run `release_check.py --assets`.
+  changed, rebuild the zips and the pin, which means a new Task 12 Step 3 commit. Then run
+  `release_check.py --assets ~/backups/sunroom-release/v0.9.0`.
+
+  **The release assets folder is `~/backups/sunroom-release/v0.9.0/`** (ruling R-fr1, final review), outside any worktree, not
+  Task 12 Step 6's `plugin/build/release/v0.9.0/`: removing the worktree deletes its ignored files, and the zips cannot
+  be rebuilt with the same bytes. It holds the GPU-tested zips, the manifest and the `.sh3p`.
 - [ ] **Step 2: STOP. Merge.** Ask: "Merge branch p3-6-release into main locally?" Merge with `--no-ff`, run
-  `release_check.py`, remove the worktree, and delete the branch.
+  `release_check.py`. Before the worktree is removed, the coordinator moves the plan's SDD workspace
+  (`.superpowers/sdd/2026-12-28-phase3-plan6-release/`) into the main checkout's `.superpowers/sdd/`. Then remove the
+  worktree and delete the branch.
 - [ ] **Step 3: STOP. Push and tag.** Ask: "Push main and the tag v0.9.0 (on the merge commit) to the private GitHub
-  repository ksuhiyp/sunroom?" Run `git tag v0.9.0`, then `git push origin main v0.9.0`. Run
-  `release_check.py --assets ... --tag v0.9.0`, which must exit 0.
+  repository ksuhiyp/sunroom?" Before asking, make the tag locally (`git tag v0.9.0`) and run
+  `release_check.py --assets ~/backups/sunroom-release/v0.9.0 --tag v0.9.0`, which must exit 0. On the OK, run
+  `git push origin main v0.9.0`.
 - [ ] **Step 4: STOP. Public.** Ask: "Make the GitHub repository ksuhiyp/sunroom public?"
   - `gh repo edit ksuhiyp/sunroom --visibility public --accept-visibility-change-consequences`.
   - Description "GPU photo rendering for Sweet Home 3D (NVIDIA)", topics `sweethome3d`, `luxcorerender`, `rendering`,
@@ -622,7 +630,7 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
   - `gh api -X PUT repos/ksuhiyp/sunroom/private-vulnerability-reporting`.
 - [ ] **Step 5: STOP. Pre-release.** Ask: "Publish v0.9.0 as a GitHub pre-release on ksuhiyp/sunroom with the .sh3p,
   both renderer zips, the manifest and SHA256SUMS?" Then run `publish_release.py publish --tag v0.9.0 --assets
-  plugin/build/release/v0.9.0 --notes docs/release/v0.9.0.md`. It must exit 0, read-back included.
+  ~/backups/sunroom-release/v0.9.0 --notes docs/release/v0.9.0.md`. It must exit 0, read-back included.
 - [ ] **Step 6: Real download (BL-243).** Run `windows_test.sh --select RealDownloadNetTest` and
   `linux_test.sh --real-download`. Record the figures. A failure follows §5.1 step 9.
 - [ ] **Step 7: Suhayb's checklists.** Suhayb runs "Suhayb's checklist (P3-6)". A failure follows §5.1 step 9.

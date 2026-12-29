@@ -22,14 +22,14 @@
 **Worktree** (memory `sh3d-worktree-setup`). Check that the main checkout still has `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` and `plugin/tools/gltf-validator/node_modules/` (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 W=.claude/worktrees/phase2-plan8-gate-dry-run
 git worktree add -b phase2-plan8-gate-dry-run $W main
-ln -s /home/suhayb/repos/sh3d/vendor $W/vendor
-ln -s /home/suhayb/repos/sh3d/.venv $W/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes $W/golden/scenes
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/vendor $W/vendor
+ln -s ~/repos/sh3d/.venv $W/.venv
+ln -s ~/repos/sh3d/golden/scenes $W/golden/scenes
+ln -s ~/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
 cd $W
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -47,7 +47,7 @@ Record the baseline count (passed, deselected) in `<scratch>/baseline.txt`'s las
 
 **Paths**
 - `<scratch>`: the coordinator's session scratchpad; reports and long outputs go there.
-- `PLAN7_RUN`: Plan 7's comparison run `%LOCALAPPDATA%\Sunroom\compare\20261129-231803` (renderer 0.8.0, 18 cases; WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261129-231803`); `PLAN7_CALIB`: `...\compare\20261129-225224-calibration`. Read only. The dry run's default previous run (spec §9 item 7).
+- `PLAN7_RUN`: Plan 7's comparison run `%LOCALAPPDATA%\Sunroom\compare\20261129-231803` (renderer 0.8.0, 18 cases; WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261129-231803`); `PLAN7_CALIB`: `...\compare\20261129-225224-calibration`. Read only. The dry run's default previous run (spec §9 item 7).
 - `GATE`: the dry run's gate folder (Task 12), `...\compare\gate-dryrun-<yyyyMMdd-HHmmss>\`; `RUN` and `CALIB_RUN`: the comparison and calibration run folders it records in `gate.json`.
 
 **Records at the start** (Workflow, item status): on the branch, with `write_page_data` (`docs/tools/check_pages.py`), BL-005, BL-006, BL-007, BL-010, BL-089 and BL-096 go from `planned` to `in plan`; `$PAGES`; commit — `Backlog: P2-8's items are in plan`.
@@ -357,8 +357,8 @@ Record the baseline count (passed, deselected) in `<scratch>/baseline.txt`'s las
 **Model:** the coordinator asks; a sonnet subagent rebuilds the page between rounds.
 
 - [ ] **Step 1: Viewing conditions:** "Before you judge: Windows Night light off, HDR off, the monitor in sRGB mode, the pages in Edge or Chrome. Ready?" Options: **Ready** / **Can't turn HDR off** / **Can't find an sRGB mode** / **Something else**.
-- [ ] **Step 2: Eye rules**, page by page (1-colour … 6-quality, then 7-lenses), four per AskUserQuestion, from `questions.json`: each question names the rule and its one-line text, what to look at (the crops' titles or the whole frames' `look` line), one line each on pass and fail from `docs/look-rules.md`, and the complete Windows path with the rule's anchor (`C:\Users\Suhayb\AppData\Local\Sunroom\compare\<RUN>\look\<page>.html#<RULE>`). Options: **Pass** / **Fail: say where** / **Can't tell**. "Can't tell": a better crop or frame (Task 13's rule), `--only look-pages,page`, asked once more.
-- [ ] **Step 3: Criteria by eye:** AC-16-2 ("Open `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-plan8-gate-dry-run\docs\tools\panorama.html` (Win+R), **Open…** the saved panorama `GATE\windows\GpuPhotoWinTest\...\example7-panorama.jpg` (the path from Task 12's report); the seam and horizon crops are on `…\look\7-lenses.html#panorama`. Pass: the tags found, the horizon level, no seam behind the camera"), AC-19-1 ("`…\look\7-lenses.html#ceiling`: Modern Flat with and without the ceiling light, day and night. Pass: the ceiling light adds even light from above as SunFlow's does, no visible sphere, nothing else changes"), and any unmapped criterion's question.
+- [ ] **Step 2: Eye rules**, page by page (1-colour … 6-quality, then 7-lenses), four per AskUserQuestion, from `questions.json`: each question names the rule and its one-line text, what to look at (the crops' titles or the whole frames' `look` line), one line each on pass and fail from `docs/look-rules.md`, and the complete Windows path with the rule's anchor (`%LOCALAPPDATA%\Sunroom\compare\<RUN>\look\<page>.html#<RULE>`). Options: **Pass** / **Fail: say where** / **Can't tell**. "Can't tell": a better crop or frame (Task 13's rule), `--only look-pages,page`, asked once more.
+- [ ] **Step 3: Criteria by eye:** AC-16-2 ("Open `<repo>\.claude\worktrees\phase2-plan8-gate-dry-run\docs\tools\panorama.html` (Win+R), **Open…** the saved panorama `GATE\windows\GpuPhotoWinTest\...\example7-panorama.jpg` (the path from Task 12's report); the seam and horizon crops are on `…\look\7-lenses.html#panorama`. Pass: the tags found, the horizon level, no seam behind the camera"), AC-19-1 ("`…\look\7-lenses.html#ceiling`: Modern Flat with and without the ceiling light, day and night. Pass: the ceiling light adds even light from above as SunFlow's does, no visible sphere, nothing else changes"), and any unmapped criterion's question.
 - [ ] **Step 4: Closing questions:** each failed mark not on the ledger (the four BL-094 marks among them): "<mark> is <figure> against its bar <bar> (<what it measures>). The frame: <path>. Accept it, or a fail for P2-9?" Options: **Accept** / **Fail for P2-9** / **It is a bar question (P2-9 decides the bar)**.
 - [ ] **Step 5:** Each answer into `GATE\verdicts.json` as it comes (Task 2's shape, today's date; free-text words verbatim); a free-text question or finding gets an answer and the verdict is asked again. Then `gate_check.py --only page`: no row in `verdict`. Accepted marks are added to `config/gate-accepted.json` (today, `source` "docs/phase2-log.md, Plan 8, Verdicts", the tolerance of their kind) and committed — `Gate ledger: the marks Suhayb accepted on <date> (BL-005)`; `--only page` again.
 - [ ] **Success:** every row has a final status; `fails.md` lists the fails; the kill count is read out to Suhayb with the 11 Dec date.

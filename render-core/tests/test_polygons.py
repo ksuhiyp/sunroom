@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Planar polygons of the ceiling lights (contract section 8, T3): area and ear clipping, NumPy only."""
 import math
 

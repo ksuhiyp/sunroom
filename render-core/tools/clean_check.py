@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """How clean a render is (UC-20): speckles, grain, the grid pattern, the brightest highlights and the light a clamp
 takes out, per package and setting.
 

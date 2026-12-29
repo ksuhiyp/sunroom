@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The lenses (AC-16-1, AC-16-2, AC-05-1): which of the contract's lenses LuxCore draws and with which camera properties,
 the pixel angle and the blur at infinity, the notes, and the horizon `tools/lens_check.py` expects."""
 import json

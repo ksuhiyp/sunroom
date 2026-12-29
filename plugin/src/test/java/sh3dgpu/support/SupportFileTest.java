@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -22,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -349,7 +351,7 @@ class SupportFileTest {
     Files.write(job.resolve("scene.glb"), GLB);
     Map<String, String> about = new LinkedHashMap<String, String>();
     about.put("userHome", home);
-    SupportFile.Inputs inputs = new SupportFile.Inputs(logs(), jobs(), home, about,
+    SupportFile.Inputs inputs = new SupportFile.Inputs(logs(), jobs(), home, null, about,
         fakeSmi("driver in C:\\Users\\Name\\x\n")).withScene(true);
 
     Map<String, byte[]> entries = zipOf(inputs);
@@ -372,11 +374,122 @@ class SupportFileTest {
     }
   }
 
+  // ---- every spelling of the home, and the user's name (BL-202) ----
+
+  private static final String JOHN_HOME = "C:\\Users\\J\u00f6hn Smith";
+
+  private static String hidden(String text) {
+    return SupportFile.redact(text, JOHN_HOME, null);
+  }
+
+  @Test
+  void redactsTheShortNameOfTheHome() {
+    assertEquals("~\\AppData\\Local\\Temp", hidden("C:\\Users\\JHNSMI~1\\AppData\\Local\\Temp"));
+    assertEquals("~\\x", hidden("C:\\Users\\J\u00d6HNSM~1\\x"), "an OEM letter kept");
+    assertEquals("~\\x", hidden("C:\\Users\\J_HNSM~2\\x"), "a letter that could not be converted");
+    assertEquals("~/x", hidden("c:/users/jhnsmi~9/x"), "in any case");
+    assertEquals("~\\x", SupportFile.redact("C:\\Users\\ALBO~1\\x", "C:\\Users\\Al Bo", null), "six letters or fewer");
+    assertEquals("~\\x", SupportFile.redact("C:\\Users\\MARY-J~1\\x", "C:\\Users\\Mary-Jane Doe", null));
+    assertEquals("~\\x", SupportFile.redact("C:\\Users\\JOHN~1.SMI\\x", "C:\\Users\\john.smith", null));
+    assertEquals("C:\\Users\\JHNSMI~10\\x", hidden("C:\\Users\\JHNSMI~10\\x"), "another folder");
+  }
+
+  @Test
+  void redactsTheWslSpellingOfTheHome() {
+    assertEquals("~/x", hidden("/mnt/c/Users/J\u00f6hn Smith/x"));
+    assertEquals("~/x", hidden("/MNT/C/Users/J\u00d6HN SMITH/x"));
+  }
+
+  @Test
+  void redactsTheDrivelessHome() {
+    assertEquals("~\\x", hidden("\\Users\\J\u00f6hn Smith\\x"));
+  }
+
+  @Test
+  void redactsAPercentEncodedHome() {
+    assertEquals("~%5Cx", hidden("C%3A%5CUsers%5CJ%C3%B6hn%20Smith%5Cx"));
+    assertEquals("~%2fx", hidden("c%3a%2fUsers%2fJ%c3%b6hn+Smith%2fx"), "either case of hex, a space as +");
+    assertEquals("file:/~/x", hidden("file:/C:/Users/J%C3%96HN%20SMITH/x"));
+  }
+
+  @Test
+  void aNonAsciiUserNameIsHiddenInItsJsonEscapedSpelling() {
+    assertEquals("\"~\"", hidden("\"C:\\\\Users\\\\J\\u00f6hn Smith\""));
+    assertEquals("\"~\"", hidden("\"C:\\\\Users\\\\J\\u00D6HN SMITH\""));
+    assertEquals("\"~\"", SupportFile.redact("\"C:\\\\Users\\\\\\u00d6mer\"", "C:\\Users\\\u00d6mer", null));
+    assertEquals("by <user>.", SupportFile.redact("by J\\u00f6hn.", null, "J\u00f6hn"));
+  }
+
+  @Test
+  void userNameIsHiddenAsAWholeWordOnly() {
+    assertEquals("<user> started", SupportFile.redact("Alice started", null, "Alice"));
+    assertEquals("Malice, Alices, Alice2", SupportFile.redact("Malice, Alices, Alice2", null, "Alice"));
+    assertEquals("<user>_1 (<user>) D:\\<user>", SupportFile.redact("ALICE_1 (alice) D:\\Alice", null, "Alice"));
+    assertEquals("\\n<user> %5C<user>", SupportFile.redact("\\nAlice %5CAlice", null, "Alice"),
+        "after a JSON or URL escape, which ends in a letter or a digit");
+    assertEquals("Also Al", SupportFile.redact("Also Al", null, "Al"));
+    assertEquals("Alice", SupportFile.redact("Alice", null, "  "));
+    assertEquals("~\\x by <user>", SupportFile.redact("C:\\Users\\Alice\\x by Alice", "C:\\Users\\Alice", "Alice"),
+        "the home first, then the name alone");
+  }
+
+  @Test
+  void theZipHidesTheUsersNameInEveryTextFile() throws IOException {
+    write(logs(), "renderer-stderr.log", "run by Alice\n");
+    Map<String, byte[]> entries = zipOf(new SupportFile.Inputs(logs(), jobs(), null, "Alice", about(),
+        fakeSmi("user alice\n")).withScene(false));
+
+    assertEquals("run by <user>\n", text(entries, RENDERER_LOG));
+    assertEquals("user <user>\n", text(entries, "nvidia-smi.txt"));
+  }
+
+  @Test
+  void longRunsOfSeparatorsNeitherOverflowTheStackNorTakeForEver() {
+    assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+      for (String unit : new String[] {"/", "\\", "%5C", "/\\%5C%2F"}) {
+        String run = repeated(unit, (unit.length() > 3 ? 5 * 1024 * 1024 / 2 : 300_000) / unit.length()); // the mixed line: 5 MiB
+        String text = run + " x " + run;
+        assertEquals(text, redactOnASmallStack(text, JOHN_HOME, "\u00d6mer"), unit);
+        assertEquals(text, redactOnASmallStack(text, "/home/alice", "Alice"), unit);
+      }
+    });
+    assertEquals("~/x", hidden("///mnt/c///Users///J\u00f6hn Smith/x"));
+    assertEquals("a ~\\x", hidden("a \\\\\\Users\\\\\\J\u00f6hn Smith\\x"));
+  }
+
+  private static String repeated(String unit, int times) {
+    StringBuilder text = new StringBuilder(unit.length() * times);
+    for (int i = 0; i < times; i++) {
+      text.append(unit);
+    }
+    return text.toString();
+  }
+
+  /** {@code redact} on a thread with 512 KB of stack, so that a pattern that recurses per character fails anywhere. */
+  private static String redactOnASmallStack(String text, String home, String name) throws InterruptedException {
+    String[] result = new String[1];
+    Throwable[] failure = new Throwable[1];
+    Thread thread = new Thread(null, () -> {
+      try {
+        result[0] = SupportFile.redact(text, home, name);
+      } catch (Throwable thrown) {
+        failure[0] = thrown;
+      }
+    }, "small-stack", 512 * 1024);
+    thread.setDaemon(true); // a regex that never ends must not keep the test JVM alive
+    thread.start();
+    thread.join();
+    if (failure[0] != null) {
+      throw new AssertionError("redact failed", failure[0]);
+    }
+    return result[0];
+  }
+
   @Test
   void redactionKeepsAnotherFolderWhoseNameStartsWithTheHomesName() {
     String text = "C:\\Users\\Alice\\x and C:\\Users\\Al\\y and C:\\Users\\Al.";
 
-    assertEquals("C:\\Users\\Alice\\x and ~\\y and ~.", SupportFile.redact(text, "C:\\Users\\Al"));
+    assertEquals("C:\\Users\\Alice\\x and ~\\y and ~.", SupportFile.redact(text, "C:\\Users\\Al", null));
   }
 
   @Test
@@ -385,16 +498,16 @@ class SupportFileTest {
 
     assertEquals("~\\f ~/f \"~\\\\f\" ~ and C:\\Users\\AxB (x86)+[1]\\f",
         SupportFile.redact("C:\\Users\\A.B (x86)+[1]\\f c:/USERS/a.b (x86)+[1]/f \"C:\\\\Users\\\\A.B (x86)+[1]\\\\f\" "
-            + "C:\\Users\\A.B (x86)+[1] and C:\\Users\\AxB (x86)+[1]\\f", home));
-    assertEquals("file:/~/AppData", SupportFile.redact("file:/C:/Users/John%20Smith/AppData", "C:\\Users\\John Smith"));
-    assertEquals("~/.local/share", SupportFile.redact("/home/suhayb/.local/share", "/home/suhayb"));
+            + "C:\\Users\\A.B (x86)+[1] and C:\\Users\\AxB (x86)+[1]\\f", home, null));
+    assertEquals("file:/~/AppData", SupportFile.redact("file:/C:/Users/John%20Smith/AppData", "C:\\Users\\John Smith", null));
+    assertEquals("~/.local/share", SupportFile.redact("/home/alice/.local/share", "/home/alice", null));
   }
 
   @Test
   void redactionLeavesATextAloneWhenThereIsNoHomeToFind() {
-    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", null));
-    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", ""));
-    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", "/"));
+    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", null, null));
+    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", "", null));
+    assertEquals("C:\\Users\\Name", SupportFile.redact("C:\\Users\\Name", "/", null));
   }
 
   // ---- a machine with nothing yet, and a failure ----
@@ -402,7 +515,7 @@ class SupportFileTest {
   @Test
   void aFreshMachineStillGetsAZip() throws IOException {
     SupportFile.Inputs inputs = new SupportFile.Inputs(root.resolve("nothing").resolve("logs"),
-        root.resolve("nothing").resolve("jobs"), "/home/x", about(), () -> {
+        root.resolve("nothing").resolve("jobs"), "/home/x", null, about(), () -> {
           throw new IOException("not found");
         }).withScene(true).withImages(true);
 
@@ -597,7 +710,7 @@ class SupportFileTest {
   }
 
   private SupportFile.Inputs inputs(String userHome, SupportFile.NvidiaSmi smi) {
-    return new SupportFile.Inputs(logs(), jobs(), userHome, about(), smi);
+    return new SupportFile.Inputs(logs(), jobs(), userHome, null, about(), smi);
   }
 
   private static SupportFile.NvidiaSmi fakeSmi(String output) {

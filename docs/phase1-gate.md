@@ -119,13 +119,13 @@ evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
    hands over to a running SH3D (`SweetHome3D.java:400-401`). Install the build from `main`. In **CMD**:
 
    ```
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "<repo>\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    ```
 
    or the same in **PowerShell**:
 
    ```
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
    The gate of 18 Nov installed the same code built in the `phase1-gpu-photo` worktree, before the merge.
@@ -143,7 +143,7 @@ evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
    (put in your file's path):
 
    ```
-   $f = [System.IO.File]::Open("C:\Users\Suhayb\Pictures\test.png", 'Open', 'Read', 'None')
+   $f = [System.IO.File]::Open("$env:USERPROFILE\Pictures\test.png", 'Open', 'Read', 'None')
    ```
 
    Save over that file from GPU Photo: expect a plain message “The image could not be saved to …”, no crash. Then
@@ -207,7 +207,7 @@ evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
 
     ```
     mkdir "%USERPROFILE%\Documents\Sunroom golden"
-    copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\golden\scenes\*.sh3d" "%USERPROFILE%\Documents\Sunroom golden\"
+    copy "<repo>\golden\scenes\*.sh3d" "%USERPROFILE%\Documents\Sunroom golden\"
     ```
 
     Then, for each of the four gate homes in that folder (`SweetHome3DExample7.sh3d`, `Modern_Flat.sh3d`,

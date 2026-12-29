@@ -1,9 +1,10 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
+sys.path.insert(0,'~/repos/sh3d/render-core')
 import numpy as np
 from sunroom_render.linear_image import LinearImage
-base='/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636/'
+base='/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636/'
 R=np.array([0.2126,0.7152,0.0722])
 for c in ['example7','example7-dusk','example7-night']:
     im=LinearImage.load(base+c+'/gpu/final.npz')

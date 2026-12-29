@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The look page tool (UC-41, AC-41-1, AC-41-2; Plan 3 Tasks 11-12): tone columns re-toned from one render, crops,
 the AgX-vs-PBR-Neutral round's pairs, and the rule pages."""
 import html
@@ -165,7 +166,7 @@ FIXTURE_CROPS = {"crops": [
                                    {"rule": "MT3", "column": "today", "verdict": "fail", "caption": "0.3.0 shine"}]},
     {"id": "c2-floor", "case": "c2", "box": [10, 10, 40, 30], "title": "Case 2: floor", "rules": ["CW7"],
      "curveRound": True, "teach": []}]}
-WINDOWS = "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\fixture"
+WINDOWS = "C:\\Users\\Alice\\AppData\\Local\\Sunroom\\compare\\fixture"
 
 
 def fixture_run(tmp_path):

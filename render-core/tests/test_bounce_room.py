@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/bounce_room.py (BL-115): the test room of the bounced-light checks is a valid contract package with one mesh
 light and no point light, its two floor probes lie in the image and apart, and the camera sees the floor in them
 (CPU renders of 320 x 240 at the draft preset); the verdict on a set of ratios against an estimate, the ratio read from
@@ -364,7 +365,7 @@ def test_a_kept_render_of_another_size_is_refused(tmp_path):
 def test_sweep_refuses_a_gpu_folder_off_the_windows_drives(tmp_path, monkeypatch):
     """The Windows renderer cannot write to a WSL folder: `run` and `sweep` both say so before rendering anything."""
     monkeypatch.setattr(bounce_room, "installed_renderer", lambda: "renderer.cmd")
-    monkeypatch.setattr(bounce_room, "windows_path", lambda path: "\\\\wsl.localhost\\Arch" + str(path))
+    monkeypatch.setattr(bounce_room, "windows_path", lambda path: "\\\\wsl.localhost\\Distro" + str(path))
     with pytest.raises(ValueError, match="Windows drive"):
         bounce_room.sweep(tmp_path / "s", "gpu", [3], seeds=2)
     with pytest.raises(ValueError, match="Windows drive"):

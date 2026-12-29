@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Protocol v1 (design section 6.3): one JSON object per line over stdin and stdout, UTF-8, `\\n`.
 
 The renderer sends `hello` first, then answers the plugin's messages:

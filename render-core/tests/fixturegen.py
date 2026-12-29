@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Test utility, not product code: writes a tiny scene-contract package (.glb + SH3D_render JSON).
 
 The room is 4 x 4 x 2.5 m with its floor corner at the origin, walls facing inward, a window

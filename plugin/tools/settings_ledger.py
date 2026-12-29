@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The settings ledger's check (BL-135; Phase 2 Plan 9 part 3, spec 2026-12-06 §3): `config/settings-ledger.json`
 holds one record per renderer setting, with its group (1 translation, 2 photo stage, 3 noise against time, 4 fitted,
 5 not a render setting) and its source. The check finds, one line each:

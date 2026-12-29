@@ -249,7 +249,7 @@
   - CLI:
     - `scene_props.py dump --out FILE PACKAGE...` writes `{package: props}`.
     - `scene_props.py diff A B [--allow KEY_REGEX ...]` prints each differing key with both values, and exits 1 when a difference matches no `--allow`.
-  - The old dump is made with main's checkout and venv (`/home/suhayb/repos/sh3d/render-core/.venv/bin/python <worktree>/render-core/tools/scene_props.py ...`). The tool imports `sunroom_render` from whichever venv runs it.
+  - The old dump is made with main's checkout and venv (`~/repos/sh3d/render-core/.venv/bin/python <worktree>/render-core/tools/scene_props.py ...`). The tool imports `sunroom_render` from whichever venv runs it.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_dump_is_stable`: two dumps of one fixture package are equal.

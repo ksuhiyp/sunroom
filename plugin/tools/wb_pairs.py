@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """Blind today-or-new pairs of the white point (Phase 2 Plan 9, BL-158; plan 2026-12-08 Task 8).
 
     wb_pairs.py build --today RUN --new RUN --cases A,B,... --out FOLDER [--seed N] [--text QUESTION]

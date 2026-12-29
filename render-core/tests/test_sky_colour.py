@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """sky_colour (AC-12-3): the sky picture's colour along each pixel's camera ray, mapped as the scene loader's `infinite`
 light maps the picture (scene_loader.SKY_TEXTURE_TRANSFORMATION): its horizontal centre along -X, a quarter of its width
 along -Y, its top row towards +Z. Pure NumPy; test_scene_loader checks it against what LuxCore renders."""

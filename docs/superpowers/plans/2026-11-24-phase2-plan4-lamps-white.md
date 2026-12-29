@@ -30,13 +30,13 @@ Binding where the spec is silent: the Plan 3 plan and design (`docs/superpowers/
 **Worktree** (memory `sh3d-worktree-setup`). On 24 Nov 2026 the main checkout has all five git-ignored resources the worktree needs: `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` (makes `rent-A9` a comparison case) and `plugin/tools/gltf-validator/node_modules/`. Check that they still exist (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 git worktree add -b phase2-plan4-lamps-white .claude/worktrees/phase2-plan4-lamps-white main
-ln -s /home/suhayb/repos/sh3d/vendor .claude/worktrees/phase2-plan4-lamps-white/vendor
-ln -s /home/suhayb/repos/sh3d/.venv .claude/worktrees/phase2-plan4-lamps-white/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan4-lamps-white/golden/scenes
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/vendor .claude/worktrees/phase2-plan4-lamps-white/vendor
+ln -s ~/repos/sh3d/.venv .claude/worktrees/phase2-plan4-lamps-white/.venv
+ln -s ~/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan4-lamps-white/golden/scenes
+ln -s ~/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
 cd .claude/worktrees/phase2-plan4-lamps-white
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -59,18 +59,18 @@ render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py p
 
 **Paths used below**
 - `<scratch>`: the coordinator's session scratchpad.
-- `PREV`, the 23 Nov comparison run (renderer 0.4.0, eleven cases, Standard, 1024 × 768): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261123-005036`, in WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261123-005036`. Its packages are `PREV/<id>/gpu/scene.sh3d_render.json` with `scene.glb`. Read only.
+- `PREV`, the 23 Nov comparison run (renderer 0.4.0, eleven cases, Standard, 1024 × 768): `%LOCALAPPDATA%\Sunroom\compare\20261123-005036`, in WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261123-005036`. Its packages are `PREV/<id>/gpu/scene.sh3d_render.json` with `scene.glb`. Read only.
 - The installed Windows renderer is **0.4.0 from main** until Task 14 installs the branch.
 
 **Teardown, after the merge only.** Remove the symlinks by their literal paths first:
 
 ```bash
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/vendor
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/.venv
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/scenes
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
-rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
-cd /home/suhayb/repos/sh3d
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/vendor
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/.venv
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/scenes
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
+rm ~/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
+cd ~/repos/sh3d
 git worktree remove .claude/worktrees/phase2-plan4-lamps-white
 git branch -d phase2-plan4-lamps-white
 ```
@@ -100,7 +100,7 @@ git branch -d phase2-plan4-lamps-white
 - The plugin does not change, so there is no plugin install.
 
 **Verdicts**
-- Verdicts are coordinator steps (Tasks 17–18), never subagent work. Ask them with AskUserQuestion, up to 4 per call. Each question stands on its own: the rule ID, what to look at, one line each on what pass and fail look like, and the page's complete Windows path, e.g. `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261126-101500\look\1-colour.html#CW1`.
+- Verdicts are coordinator steps (Tasks 17–18), never subagent work. Ask them with AskUserQuestion, up to 4 per call. Each question stands on its own: the rule ID, what to look at, one line each on what pass and fail look like, and the page's complete Windows path, e.g. `%LOCALAPPDATA%\Sunroom\compare\20261126-101500\look\1-colour.html#CW1`.
 - White-balance and whole-frame rules (CW1, CW2, CW4, CW5, CW6, EX3, EX5) need whole-frame views on their page, not crops alone.
 - If a free-text answer is a question or a finding, answer it (comparing the "GPU before" column if he suspects a regression), then ask the same verdict again. Never record an option he did not pick.
 
@@ -245,7 +245,7 @@ These conditions are implied by the spec but no step tests them as the spec word
 
 **Model:** opus. The material choice is a look decision, made on crops and on numbers.
 
-**Files** (one-off, not committed): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\plan4-glow-<yyyyMMdd-HHmmss>\` holding:
+**Files** (one-off, not committed): `%LOCALAPPDATA%\Sunroom\compare\plan4-glow-<yyyyMMdd-HHmmss>\` holding:
 - `glow_spike.py`;
 - `report.json`;
 - `summary.md` (at most 15 lines);
@@ -321,7 +321,7 @@ These conditions are implied by the spec but no step tests them as the spec word
 
 **Files:**
 - Modify: `render-core/tests/test_light_layers.py`.
-- One-off, not committed: `C:\Users\Suhayb\AppData\Local\Sunroom\compare\plan4-film-<yyyyMMdd-HHmmss>\` with `film_check.py`, `<case>\layers.npz` and `report.json`.
+- One-off, not committed: `%LOCALAPPDATA%\Sunroom\compare\plan4-film-<yyyyMMdd-HHmmss>\` with `film_check.py`, `<case>\layers.npz` and `report.json`.
 
 **Interfaces:**
 - Produces `<case>\layers.npz` for `example7`, `example7-low-sun`, `example7-dusk`, `example7-night` and `modern-flat`. Each holds `direct`, `indirect`, `albedo` and `emission` ((H, W, 3) float32, top row first, raw film), with the job's `final.npz` beside it. Task 4 replays W on them.
@@ -913,7 +913,7 @@ It can run at any time before Task 16.
   2. CW6, EX3, EX5, TM3
   3. MT10, MT6, MT7, LT1
   4. LT6, IQ2
-- [ ] **Step 3: Ask.** Each question reads: "<ID> <title>. Open `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<run>\look\<page>.html#<ID>` (Win+R). Pass: <…>. Fail: <…>. Compare with the GPU before column. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**, with free text for notes.
+- [ ] **Step 3: Ask.** Each question reads: "<ID> <title>. Open `%LOCALAPPDATA%\Sunroom\compare\<run>\look\<page>.html#<ID>` (Win+R). Pass: <…>. Fail: <…>. Compare with the GPU before column. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**, with free text for notes.
   - **IQ2** failed on 23 Nov, so its question is different: "Compared with GPU before, are there more bright dots?" Options: **Same or fewer** / **More** / **Can't tell**.
   - **"Can't tell":** add a better crop or a whole frame, rebuild, and ask once more in this round.
   - **A question or a finding in free text:** answer it, then re-ask.

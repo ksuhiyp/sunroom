@@ -1,12 +1,13 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
+sys.path.insert(0,'~/repos/sh3d/render-core')
 import numpy as np
 from PIL import Image
 from sunroom_render import tone
-S='/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
+S='/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
 RUN=open(S+'runpath.txt').read().strip()
-CMP='/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636/'
+CMP='/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636/'
 Y=np.array([0.2126,0.7152,0.0722])
 boxes={'D left of door (765-795 x 110-380)':(765,110,795,380),'A door-to-picture (885-908 x 150-380)':(885,150,908,380),'B below picture (885-980 x 285-390)':(885,285,980,390),'C right of picture (960-995 x 150-280)':(960,150,995,280),'doorway opening (822-848 x 165-380)':(822,165,848,380)}
 def lin(path):

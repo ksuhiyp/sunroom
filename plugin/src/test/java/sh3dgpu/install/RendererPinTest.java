@@ -2,6 +2,7 @@
 package sh3dgpu.install;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.sidecar.Platform;
+import sh3dgpu.sidecar.RendererVersion;
 import sh3dgpu.ui.GpuPhotoController;
 
 class RendererPinTest {
@@ -72,8 +74,10 @@ class RendererPinTest {
   }
 
   @Test
-  void min_renderer_is_the_pins_renderer() throws IOException {
-    assertEquals(committed().renderer(), GpuPhotoController.MIN_RENDERER);
+  void the_pins_renderer_is_at_least_min_renderer() throws IOException {
+    // P3-6: 0.15.1 changes no code, so the minimum stays 0.15.0.
+    assertTrue(RendererVersion.atLeast(committed().renderer(), GpuPhotoController.MIN_RENDERER),
+        committed().renderer() + " is older than " + GpuPhotoController.MIN_RENDERER);
   }
 
   @Test

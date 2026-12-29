@@ -1,0 +1,246 @@
+# Licences by path (design P3-6 section 5.2). A file's own SPDX header wins (precedence "closest").
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Suhayb"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "plugin/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Suhayb"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# The design records quote header lines as text, so REUSE must not read them as the files' own
+[[annotations]]
+path = "docs/superpowers/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Suhayb"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Gradle's wrapper, third-party material that keeps its own licence
+[[annotations]]
+path = "plugin/gradle/wrapper/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the original authors of Gradle"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Third-party licence texts the renderer zips carry (render-core/notices/catalogue.json gives each one's source),
+# each under the licence it is the text of; override, so that REUSE does not read their contents as headers
+[[annotations]]
+path = ["render-core/notices/texts/pbs-20261021-liblzma.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/embree-3.13.5-LICENSE.txt",
+  "render-core/notices/texts/embree-3.13.5-third-party-programs.txt",
+  "render-core/notices/texts/khronos-tonemapping-LICENSE.md.txt",
+  "render-core/notices/texts/luxcore-blender-hsv-notice.txt",
+  "render-core/notices/texts/luxcore-camera-response-notice.txt",
+  "render-core/notices/texts/luxcore-cuew-notice.txt",
+  "render-core/notices/texts/microsoft-visual-cpp-runtime.txt",
+  "render-core/notices/texts/oidn-2.3.1-LICENSE.txt",
+  "render-core/notices/texts/oidn-2.3.1-third-party-programs-oneDNN.txt",
+  "render-core/notices/texts/oidn-2.3.1-third-party-programs-oneTBB.txt",
+  "render-core/notices/texts/oidn-2.3.1-third-party-programs.txt",
+  "render-core/notices/texts/onetbb-2021.12.0-LICENSE.txt",
+  "render-core/notices/texts/onetbb-2021.12.0-third-party-programs.txt",
+  "render-core/notices/texts/openimageio-2.5.18.0-LICENSE.md.txt",
+  "render-core/notices/texts/openimageio-2.5.18.0-THIRD-PARTY.md.txt",
+  "render-core/notices/texts/openssl-3.4.1-LICENSE.txt",
+  "render-core/notices/texts/openvdb-11.0.0-LICENSE.txt",
+  "render-core/notices/texts/pbs-20261021-openssl.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/lz4-1.9.4-lib-LICENSE.txt",
+  "render-core/notices/texts/openjpeg-2.5.2-LICENSE.txt",
+  "render-core/notices/texts/pbs-20261021-mpdecimal.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/c-blosc-1.21.5-LICENSE.txt",
+  "render-core/notices/texts/hdf5-1.14.3-COPYING.txt",
+  "render-core/notices/texts/imath-3.1.9-LICENSE.md.txt",
+  "render-core/notices/texts/libwebp-1.3.2-COPYING.txt",
+  "render-core/notices/texts/luxcore-bcd-1.1-LICENSE.txt",
+  "render-core/notices/texts/luxcore-cudadevice-math-notice.txt",
+  "render-core/notices/texts/luxcore-hosek-wilkie-1.4a-notice.txt",
+  "render-core/notices/texts/luxcore-optix-7.1.0-notice.txt",
+  "render-core/notices/texts/luxcore-sobol-kuo-joe-notice.txt",
+  "render-core/notices/texts/opencolorio-2.4.2-LICENSE.txt",
+  "render-core/notices/texts/opencolorio-2.4.2-THIRD-PARTY.md.txt",
+  "render-core/notices/texts/openexr-3.3.3-LICENSE.md.txt",
+  "render-core/notices/texts/pbs-20261021-libedit.txt",
+  "render-core/notices/texts/pbs-20261021-libuuid.txt",
+  "render-core/notices/texts/pbs-20261021-zstd.txt",
+  "render-core/notices/texts/ptex-2.4.2-LICENSE.txt",
+  "render-core/notices/texts/pybind11-2.13.6-LICENSE.txt",
+  "render-core/notices/texts/pystring-1.1.4-LICENSE.txt",
+  "render-core/notices/texts/snappy-1.1.10-COPYING.txt",
+  "render-core/notices/texts/zstd-1.5.7-LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/boost-1.84.0-LICENSE_1_0.txt",
+  "render-core/notices/texts/luxcore-clew-notice.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/luxcore-lampspect-notice.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "CC-BY-3.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/freetype-2.13.2-FTL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "FTL"
+
+[[annotations]]
+path = ["render-core/notices/texts/gcc-14.2.0-COPYING.RUNTIME.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "GCC-exception-3.1"
+
+[[annotations]]
+path = ["render-core/notices/texts/jbig-20160605-COPYING.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = ["render-core/notices/texts/gcc-14.2.0-COPYING3.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["render-core/notices/texts/libjpeg-9e-README.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "IJG"
+
+[[annotations]]
+path = ["render-core/notices/texts/libiconv-1.17-COPYING.LIB.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "LGPL-2.1-only"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/opensubdiv-3.6.0-LICENSE.txt",
+  "render-core/notices/texts/opensubdiv-3.6.0-NOTICE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "LicenseRef-OpenSubdiv-Modified-Apache-2.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/xz-5.4.5-COPYING.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "LicenseRef-Public-Domain"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/brotli-1.1.0-LICENSE.txt",
+  "render-core/notices/texts/c-blosc-1.21.5-BITSHUFFLE.txt",
+  "render-core/notices/texts/c-blosc-1.21.5-FASTLZ.txt",
+  "render-core/notices/texts/expat-2.7.1-COPYING.txt",
+  "render-core/notices/texts/fmt-11.0.2-LICENSE.txt",
+  "render-core/notices/texts/giflib-5.2.1-COPYING.txt",
+  "render-core/notices/texts/lcms-2.16-LICENSE.txt",
+  "render-core/notices/texts/libdeflate-1.22-COPYING.txt",
+  "render-core/notices/texts/libsquish-1.15-LICENSE.txt",
+  "render-core/notices/texts/luxcore-rply-1.01-LICENSE.txt",
+  "render-core/notices/texts/nlohmann-json-3.11.3-LICENSE.MIT.txt",
+  "render-core/notices/texts/pbs-20261021-expat.txt",
+  "render-core/notices/texts/pbs-20261021-libffi.txt",
+  "render-core/notices/texts/pugixml-1.14-LICENSE.txt",
+  "render-core/notices/texts/robin-hood-hashing-3.11.5-LICENSE.txt",
+  "render-core/notices/texts/spdlog-1.15.0-LICENSE.txt",
+  "render-core/notices/texts/tsl-robin-map-1.2.1-LICENSE.txt",
+  "render-core/notices/texts/wrensch-agx-2024-MIT.txt",
+  "render-core/notices/texts/yaml-cpp-0.8.0-LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["render-core/notices/texts/eigen-3.4.0-COPYING.MPL2.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "MPL-2.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/cpython-3.13.17-license.rst.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "PSF-2.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/pbs-20261021-ncurses.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "X11"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/minizip-ng-4.0.3-LICENSE.txt",
+  "render-core/notices/texts/pbs-20261021-zlib-ng.txt",
+  "render-core/notices/texts/pbs-20261021-zlib.txt",
+  "render-core/notices/texts/zlib-1.3.1-LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = ["render-core/notices/texts/pbs-20261021-sqlite.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "blessing"
+
+[[annotations]]
+path = [
+  "render-core/notices/texts/bzip2-1.0.8-LICENSE.txt",
+  "render-core/notices/texts/pbs-20261021-bzip2.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "bzip2-1.0.6"
+
+[[annotations]]
+path = ["render-core/notices/texts/libpng-1.6.47-LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "libpng-2.0"
+
+[[annotations]]
+path = ["render-core/notices/texts/libtiff-4.6.0-LICENSE.md.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "the authors named in the text"
+SPDX-License-Identifier = "libtiff"

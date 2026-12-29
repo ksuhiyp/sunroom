@@ -33,8 +33,8 @@ Where things stand on 28 Dec 2026:
 - **History:** 656 of the 860 commits carry the work address in both the author and the committer field; the other 204
   carry `ksuhiyp@gmail.com` in both. No tracked file, commit message or blob of the history contains the work domain.
   That was checked on 28 Dec over all 3,119 blobs, and over the workbook's metadata, which names openpyxl.
-- **Personal paths:** 35 tracked files hold them. There are 47 instances of `C:\Users\Suhayb`, plus `/home/suhayb` and
-  the repo's WSL path `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\…`.
+- **Personal paths:** 35 tracked files hold them. There are 47 instances of `C:\Users\<owner>`, plus `/home/<owner>` and
+  the repo's WSL path `\\wsl.localhost\<distro>\home\<owner>\repos\sh3d\…`.
 - **Support file:** the plugin tells the user to save one and "send it", but never says where.
 
 ## 2. Decided
@@ -341,9 +341,9 @@ publishing, and against the published assets. It checks:
 
 **Path scrub, current files only.**
 
-- `C:\Users\Suhayb` becomes `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better.
-- `/home/suhayb` becomes `~`.
-- `\\wsl.localhost\Arch\home\suhayb\repos\sh3d` becomes `<repo>`. CLAUDE.md defines it once, as the repo's folder as
+- `C:\Users\<owner>` becomes `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better.
+- `/home/<owner>` becomes `~`.
+- `\\wsl.localhost\<distro>\home\<owner>\repos\sh3d` becomes `<repo>`. CLAUDE.md defines it once, as the repo's folder as
   Windows sees it.
 - Suhayb's own Win+R paths move to Claude's local memory, not the repo.
 - The JSON run records under `docs/audit/` are scrubbed the same way.

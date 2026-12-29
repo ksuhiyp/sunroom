@@ -15,3 +15,8 @@ plans) still cite the old hashes. To find the commit an old hash names, look it 
 
 Commit messages that named another commit were updated to the new hashes by the rewrite itself.
 
+
+## KICKOFF.md
+
+[`KICKOFF.md`](KICKOFF.md) is the Phase 0 starter prompt, the first prompt given to Claude Code for this project. It is
+kept for the record; it does not describe the project as it is now.

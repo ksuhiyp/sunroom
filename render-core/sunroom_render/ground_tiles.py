@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The ground cut into small tiles near the scene (renderer 0.10.3, BL-115, scene contract G3).
 
 The contract's ground is a square 1E5 m across, its top 1 mm under the floor. The GPU's float32 triangle test is coarse by

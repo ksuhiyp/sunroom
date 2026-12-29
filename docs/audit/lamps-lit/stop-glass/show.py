@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 import json, sys
 d = json.load(open(sys.argv[1]))
 cases = sys.argv[2].split(",") if len(sys.argv) > 2 else list(d)

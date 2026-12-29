@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Toning (UC-31): automatic exposure with partial adaptation, then the filmic curve, then sRGB, in one function for
 previews, the final image and re-tones. The tone values come from config/tunables.json (`tone`), never from here."""
 import math

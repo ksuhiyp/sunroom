@@ -1,7 +1,7 @@
 # Brief: can lamp glass stop every camera ray and still let the lamp's light out? (Phase 2 Plan 6 design spike)
 
 A throwaway spike for a design discussion. Nothing goes into git and no file under the repo changes; patch at runtime.
-Repo: `/home/suhayb/repos/sh3d`. Read first: `CLAUDE.md` ("Clean check", "Render a scene"),
+Repo: `~/repos/sh3d`. Read first: `CLAUDE.md` ("Clean check", "Render a scene"),
 `render-core/sunroom_render/materials.py` (`camera_glow_props`, `bulb_props`, the module notes on archglass and
 `GLOW_MAP_GAIN`), `render-core/sunroom_render/scene_loader.py` (`_add_lamps`), `docs/phase2-log.md` lines 2477-2543
 (Plan 4's glow spikes: what was tried and why each failed), and the backlog item "A frosted glow, and a glow at full
@@ -20,7 +20,7 @@ LuxCore 2.10.1 has a material property `transparency.shadow` (colour). In the pa
 is not pass-through, on a **shadow ray**, continues with `throughput *= shadowTransparency` when that colour is non-black,
 and sets `throughShadowTransparency`, which turns MIS off for that direct-light connection (weight 1). Camera and bounced
 rays see the material as normal. The kernel source is in
-`/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/so_strings.txt` (strings of the
+`/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/so_strings.txt` (strings of the
 pyluxcore `.so`; grep it, don't read it whole).
 
 Plan 4 used shadow transparency twice and failed: translucent glass passing shadow rays counted the light twice (room
@@ -47,9 +47,9 @@ specular event at weight 1) — small solid angles, but measure the room; (c) pa
 
 Variants: V0 glow off (`lamps.glow` 0), V1 today (keep-archglow), V2 stop-glass. Optional V2b: V2 with the glow's
 `visibility.indirect.specular.enable` true (so risk (a) shows the inner glow), and note what a mirror would show.
-Cases (copy packages into a fresh run folder `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-<yyyyMMdd-HHmmss>/`,
+Cases (copy packages into a fresh run folder `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-<yyyyMMdd-HHmmss>/`,
 never render in place):
-- `example7-lamps-day` and `example7-lamps-night` from `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636/<case>/gpu/`
+- `example7-lamps-day` and `example7-lamps-night` from `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636/<case>/gpu/`
   (the hanging light, inside glass, and the right-wall uplight, glass plus opaque).
 - If cheap to find: the close-up lamp views of Plan 4's spikes (`.../compare/plan4-glow2-20261124-160734/`) and the lamp
   calibration homes Plan 4 built for [TH-50] (`calib-lamp-*`; see `plugin/tools/compare.py` for its glow-off TH-50 rows and
@@ -58,7 +58,7 @@ never render in place):
 Render on the Windows GPU with the installed renderer's Python, the comparison run's preset and size, using
 `render-core/tools/clean_check.py`'s technique (a worker that imports the installed `sunroom_render` and patches at runtime;
 see `work()`). Wrap each render in the GPU lock, another agent shares the GPU:
-`flock /tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/gpu.lock <command>`.
+`flock /tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/gpu.lock <command>`.
 
 ## Measure
 
@@ -74,7 +74,7 @@ see `work()`). Wrap each render in the GPU lock, another agent shares the GPU:
 
 ## Report
 
-Write `/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/plan6-stopglass-report.md`:
+Write `/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/plan6-stopglass-report.md`:
 exactly what was patched (property names and values), the tables, the image paths, what each risk (a)-(c) showed, and
 your verdict: does stop-glass meet the bars, and what does it look like. If it fails, say why and whether a variant would
 fix it (try at most two variants yourself). Final message to the coordinator: at most 12 lines with the headline figures

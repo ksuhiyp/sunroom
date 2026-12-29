@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The ground drawn `geometry.groundGap_m` under the floor (renderer 0.10.2, BL-115).
 
 The scene contract's ground (G3) is a square of 1E5 m whose top is 1 mm below the floor. On the GPU a ray at the floor

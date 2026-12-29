@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Scene fingerprint (AC-40-2): what a kept scene depends on counts, camera, image, quality and pipeline do not."""
 import copy
 import hashlib

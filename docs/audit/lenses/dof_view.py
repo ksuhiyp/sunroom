@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """How much of a view is near and how much is far, for choosing the Depth of field comparison case's camera (UC-41, AC-16-1;
 Plan 7 Task 10, spec section 6.6): a lens needs something close to blur and something far to blur it against.
 

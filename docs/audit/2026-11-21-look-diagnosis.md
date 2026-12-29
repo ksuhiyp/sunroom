@@ -1,12 +1,12 @@
 # Diagnosis: cabinet, colour cast, "too shiny" (21 Nov 2026)
 
 21 Nov 2026. A read-only diagnosis of three look issues Suhayb raised in the look-fixes checklist (the glass cabinet, the colour cast, "too shiny"); diagnosis only, no code, config, home or job changed. Written for Plan 3 (`docs/superpowers/plans/2026-11-20-phase2-look-fixes-backlog.md`, "For Plan 3").
-Evidence folder (Windows, about 2.1 GB, temporary): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\diag-20261121-142733`.
+Evidence folder (Windows, about 2.1 GB, temporary): `%LOCALAPPDATA%\Sunroom\compare\diag-20261121-142733`.
 
 Diagnosis only: no code, config, home or job changed. Branch `phase2-look-fixes` at 2a6385b. Evidence run
 `compare\20261121-122319` ("now"), Plan 2 run `compare\20261120-165039`.
 
-**Diag folder:** `C:\Users\Suhayb\AppData\Local\Sunroom\compare\diag-20261121-142733\`
+**Diag folder:** `%LOCALAPPDATA%\Sunroom\compare\diag-20261121-142733\`
 (`%LOCALAPPDATA%\Sunroom\compare\diag-20261121-142733\`). It holds the pictures to look at (`1-*.png`, `2-*.png`,
 `3-*.png`), one folder per experiment (a modified copy of a comparison package with its GPU render and `gpu-fixed.png`),
 and `scripts\` (every script and measurement below, re-runnable). About 2.1 GB, mostly package copies: delete it when done.
@@ -266,7 +266,7 @@ Recommended: 3C first (ask with the crops), then 3A if he points at a floor, a w
 
 ## Files
 
-- Pictures (Windows paths, all in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\diag-20261121-142733\`):
+- Pictures (Windows paths, all in `%LOCALAPPDATA%\Sunroom\compare\diag-20261121-142733\`):
   `1-cabinet-sunflow_orig_raw26_noglass_rawcolours.png`, `1-modern-flat-full_sunflow-fixed-rawcolours.png`,
   `2-example7-day_sunflow-fixed-sunwhite-auto.png`, `2-example7-bricks-sofa_sunflow-fixed-sunwhite-auto.png`,
   `2-example7-night_sunflow-fixed-raw-rawdirect.png`, `2-tiny-flat_sunflow-fixed-greyground-auto.png`,

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """`render --light-groups` (renderer 0.10.1, BL-115; tools only): each light kind's radiance in measure.npz, as LuxCore's
 RADIANCE_GROUP output of the kind's light group. CPU renders of the tiny fixture room (Draft); the GPU's verdict is Plan 9
 Task 4's run."""

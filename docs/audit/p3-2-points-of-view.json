@@ -5,7 +5,7 @@
   "ceilingLights" : false,
   "batch_s" : 56.084,
   "statusLine" : "Done in 0:56",
-  "message" : "4 of 4 saved in C:\\Users\\Suhayb\\AppData\\Local\\Temp\\sunroom-wintest\\out\\points-of-view.",
+  "message" : "4 of 4 saved in %LOCALAPPDATA%\\Temp\\sunroom-wintest\\out\\points-of-view.",
   "views" : [ {
     "name" : "A",
     "lens" : "PINHOLE",

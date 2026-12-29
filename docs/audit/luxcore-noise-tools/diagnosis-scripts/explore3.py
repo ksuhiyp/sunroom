@@ -1,6 +1,6 @@
 import numpy as np, sys
 from PIL import Image
-RUN='/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-024031/'
+RUN='/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-024031/'
 LUMA=np.array([0.2126,0.7152,0.0722])
 c=sys.argv[1]
 m=np.load(RUN+c+'/gpu/measure.npz'); f=np.load(RUN+c+'/gpu/final.npz')

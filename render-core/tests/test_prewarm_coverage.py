@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/prewarm_coverage.py (BL-033, AC-04-3): what counts as a problem in a coverage report, on hand-made reports,
 and that the report never names the user's home folder. No GPU."""
 import sys

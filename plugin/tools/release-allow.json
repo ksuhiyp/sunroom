@@ -1,0 +1,50 @@
+{
+  "gitleaks": [
+    {"fingerprint": "098b85fe27562db0bf334194a5edee79d3af757d:config/settings-ledger.json:generic-api-key:10", "reason": "a ledger record's \"key\" (a setting's dotted name), not a credential"},
+    {"fingerprint": "9b6314c88ff9a94c35a6895bb826ce2730a1d468:config/settings-ledger.json:generic-api-key:133", "reason": "a ledger record's \"key\" (a setting's dotted name), not a credential"},
+    {"fingerprint": "config/settings-ledger.json:generic-api-key:10", "reason": "a ledger record's \"key\" (a setting's dotted name), not a credential"},
+    {"fingerprint": "config/settings-ledger.json:generic-api-key:151", "reason": "a ledger record's \"key\" (a setting's dotted name), not a credential"},
+    {"fingerprint": "c4ae9e0a8c2e7f9e5edc3bf9e82490a98b5a2267:render-core/tests/test_scene_props.py:generic-api-key:189", "reason": "a LuxCore property name (scene.materials.m3.id) in a test, not a credential"},
+    {"fingerprint": "render-core/tests/test_scene_props.py:generic-api-key:190", "reason": "a LuxCore property name (scene.materials.m3.id) in a test, not a credential"}
+  ],
+  "names": [
+    {"name": "A.B", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "AxB", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "Al", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "ALBO~1", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "Alice", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "ABCDEF~1", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "J", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "Jöhn", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "u00d6mer", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "J%C3%96HN%20SMITH", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "John", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "John%20Smith", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "JOHN~1.SMI", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "john.smith", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "JHNSMI~1", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "jhnsmi~9", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "JHNSMI~10", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "J_HNSM~2", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "Mary-Jane", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "MARY-J~1", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "Name", "reason": "SupportFileTest.java's invented user names and their Windows short, encoded and case forms (BL-202)"},
+    {"name": "a", "reason": "invented one-letter name in PluginLogTest and test_scene_props"},
+    {"name": "me", "reason": "invented name in the plugin's folder, snapshot and controller tests"},
+    {"name": "x", "reason": "invented one-letter name in tests (test_compare, test_freeze_home, test_verdict_page)"},
+    {"name": "nobody-here", "reason": "invented name in RendererCommandTest: a folder that does not exist"},
+    {"name": "someone", "reason": "invented name in test_prewarm_coverage and test_settings_review"},
+    {"name": "Zoé", "reason": "invented non-ASCII name in test_prewarm_coverage"},
+    {"name": "tester", "reason": "invented name in test_verdict_page"}
+  ],
+  "emails": [
+    {"email": "thomas@python.org", "reason": "the public Sigstore identity that signs CPython's Windows releases, quoted in the Phase 1 renderer plan"}
+  ],
+  "email_paths": [
+    {"path": "LICENSES/", "reason": "upstream licence texts, which carry their authors' addresses"},
+    {"path": "render-core/notices/texts/", "reason": "upstream licence and notice texts shipped in the renderer zips"},
+    {"path": "LICENSE", "reason": "licence text"},
+    {"path": "plugin/LICENSE", "reason": "upstream licence text (the GPL)"},
+    {"path": "render-core/LICENSE", "reason": "upstream licence text (Apache-2.0)"}
+  ]
+}

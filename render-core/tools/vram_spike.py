@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The VRAM and timing spike of P3-3 (Task 1; AC-09-2, AC-07-1, BL-024): the GPU memory a job needs, fitted on a grid of
 measured jobs, and the timings Stop and finish are built on (spec docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md
 sections 5.2 and 5.6).

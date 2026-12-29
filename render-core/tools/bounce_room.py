@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Test utility, not product code: the test room of the bounced-light checks (BL-115), a scene-contract package.
 
     from bounce_room import make_room, probe_boxes

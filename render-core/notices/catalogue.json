@@ -1,0 +1,1422 @@
+{
+ "catalogue": 1,
+ "renderer": {
+  "licence": "Apache-2.0",
+  "file": "LICENSE",
+  "parts": [
+   {
+    "project": "Khronos PBR Neutral tone mapper (reference GLSL, reproduced in numpy in sunroom_render/tone.py)",
+    "version": "KhronosGroup/ToneMapping commit f5dc101 (15 Mar 2024)",
+    "licence": "Apache-2.0",
+    "copyright": "Copyright 2024 The Khronos Group Inc.",
+    "url": "https://github.com/KhronosGroup/ToneMapping",
+    "text": "khronos-tonemapping-LICENSE.md.txt",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/ToneMapping/180b1a7bddec33f73fe41712a2963cc3ad8e5547/LICENSE.md"
+   },
+   {
+    "project": "Minimal AgX by Benjamin Wrensch (its fitted curve and constants, reproduced in numpy in sunroom_render/tone.py)",
+    "version": "2024",
+    "licence": "MIT",
+    "copyright": "Copyright (c) 2024 Missing Deadlines (Benjamin Wrensch)",
+    "url": "https://iolite-engine.com/blog_posts/minimal_agx_implementation",
+    "text": "wrensch-agx-2024-MIT.txt",
+    "sha256": "c8dd74c0e0a4d2ed9237bcfa1c574cb6d132882a64c5df9f326a575df56f52ad",
+    "source": "https://web.archive.org/web/2024id_/https://iolite-engine.com/blog_posts/minimal_agx_implementation (the licence header of its appendix's source, comment markers removed)"
+   }
+  ]
+ },
+ "python": [
+  {
+   "platform": "windows-x64",
+   "project": "Python (python.org's embeddable package)",
+   "version": "3.13.17",
+   "licence": "PSF-2.0",
+   "url": "https://www.python.org/downloads/release/python-31317/",
+   "file": "python/LICENSE.txt",
+   "note": "Also covers what that build bundles: the Microsoft C runtime (vcruntime140.dll, vcruntime140_1.dll) under its \"Additional Conditions for this Windows binary build\", bzip2, libffi (libffi-8.dll), OpenSSL (libcrypto-3.dll, libssl-3.dll), Tcl and Tk. sqlite3.dll (SQLite) and _lzma.pyd's liblzma are in the public domain."
+  },
+  {
+   "platform": "windows-x64",
+   "project": "Python: licences and acknowledgements for incorporated software",
+   "version": "3.13.17",
+   "licence": "PSF-2.0",
+   "url": "https://docs.python.org/3.13/license.html",
+   "note": "Software built into Python itself (expat, libmpdec, zlib, mimalloc, SipHash and others).",
+   "text": "cpython-3.13.17-license.rst.txt",
+   "sha256": "952ac05720d7f1dcb63589b35eb0931b1442eb250230a4ad31198eddf0ad6abc",
+   "source": "https://raw.githubusercontent.com/python/cpython/v3.13.17/Doc/license.rst"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "Python (python-build-standalone 20261021, install_only_stripped)",
+   "version": "3.13.17",
+   "licence": "PSF-2.0",
+   "url": "https://github.com/astral-sh/python-build-standalone",
+   "file": "python/lib/python3.13/LICENSE.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "Python: licences and acknowledgements for incorporated software",
+   "version": "3.13.17",
+   "licence": "PSF-2.0",
+   "url": "https://docs.python.org/3.13/license.html",
+   "note": "Software built into Python itself (expat, libmpdec, zlib, mimalloc, SipHash and others).",
+   "text": "cpython-3.13.17-license.rst.txt",
+   "sha256": "952ac05720d7f1dcb63589b35eb0931b1442eb250230a4ad31198eddf0ad6abc",
+   "source": "https://raw.githubusercontent.com/python/cpython/v3.13.17/Doc/license.rst"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "bzip2",
+   "version": "1.0.8",
+   "licence": "bzip2-1.0.6",
+   "url": "https://sourceware.org/bzip2/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-bzip2.txt",
+   "sha256": "1f38bbc7caacafd65169276d759c0d88c991b753b643ce35d0e45ea1971dd441",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.bzip2.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "Expat",
+   "version": "2.9.0",
+   "licence": "MIT",
+   "url": "https://libexpat.github.io/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-expat.txt",
+   "sha256": "122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.expat.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "libedit",
+   "version": "20240808-3.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://thrysoee.dk/editline/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-libedit.txt",
+   "sha256": "29cea33c32bbc9785142386377915612a2fa786482c46843383384aded2e09b1",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.libedit.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "libffi",
+   "version": "3.8.0",
+   "licence": "MIT",
+   "url": "https://sourceware.org/libffi/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-libffi.txt",
+   "sha256": "deaf3a42effb551a5b140fa9afefed183a27f1341c6d1bf430d106a5e6931fc0",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.libffi.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "XZ Utils (liblzma)",
+   "version": "5.8.4",
+   "licence": "0BSD",
+   "url": "https://tukaani.org/xz/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-liblzma.txt",
+   "sha256": "9a4062de0a2c388a98cf35a35d348b62fa97c838a71c3c28ee1a2d7d0a565b02",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.liblzma.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "libuuid",
+   "version": "1.0.3",
+   "licence": "BSD-3-Clause",
+   "url": "https://sourceforge.net/projects/libuuid/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-libuuid.txt",
+   "sha256": "122ee1f7e258f2c3c0e538a75c037684f420454bf3850ddc74ce750bbf5fe86b",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.libuuid.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "mpdecimal",
+   "version": "4.0.0",
+   "licence": "BSD-2-Clause",
+   "url": "https://www.bytereef.org/mpdecimal/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-mpdecimal.txt",
+   "sha256": "669512af7219f58be03a398766d7c9da11a3b3df9d3f05cb74c5ceca25c8da3b",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.mpdecimal.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "ncurses",
+   "version": "6.5",
+   "licence": "X11",
+   "url": "https://invisible-island.net/ncurses/",
+   "note": "Also the terminal database in python/share/terminfo. Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-ncurses.txt",
+   "sha256": "87a4c4442337b8968ef956031c406b74f9cb7149b7ba87311bdaba534816201c",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.ncurses.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "OpenSSL",
+   "version": "3.5.9",
+   "licence": "Apache-2.0",
+   "url": "https://www.openssl.org/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-openssl.txt",
+   "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.openssl-3.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "SQLite",
+   "version": "3.53.1",
+   "licence": "blessing",
+   "url": "https://www.sqlite.org/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-sqlite.txt",
+   "sha256": "38bef3d28b24f145ea293bd3b6eb4b20396982abc8303128fb493986ea5bc719",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.sqlite.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "zlib",
+   "version": "1.3.2",
+   "licence": "Zlib",
+   "url": "https://zlib.net/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-zlib.txt",
+   "sha256": "818922b2620f12801a12bf78e399644a30990e66824abd8ca8ec24d451d6f92c",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.zlib.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "zlib-ng",
+   "version": "2.2.4",
+   "licence": "Zlib",
+   "url": "https://github.com/zlib-ng/zlib-ng",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-zlib-ng.txt",
+   "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.zlib-ng.txt"
+  },
+  {
+   "platform": "linux-x86_64",
+   "project": "Zstandard",
+   "version": "1.5.7",
+   "licence": "BSD-3-Clause",
+   "url": "https://facebook.github.io/zstd/",
+   "note": "Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
+   "text": "pbs-20261021-zstd.txt",
+   "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.zstd.txt"
+  }
+ ],
+ "native": [
+  {
+   "pattern": "libopenimagedenoise*.so*",
+   "project": "Intel Open Image Denoise",
+   "version": "2.3.1",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/oidn",
+   "text": "oidn-2.3.1-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "oidn-2.3.1-third-party-programs.txt",
+     "sha256": "b3bf2bb0edd284fee1013f178477f7ad1b51cef912cc077220a47f20a53822e9",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneDNN.txt",
+     "sha256": "9117585dfc6b5cd0fafc063312f28a86ec82eb97bf68316dcefcaaa7fc11428e",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneDNN.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneTBB.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneTBB.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "openimagedenoise*.dll",
+   "project": "Intel Open Image Denoise",
+   "version": "2.3.1",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/oidn",
+   "text": "oidn-2.3.1-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "oidn-2.3.1-third-party-programs.txt",
+     "sha256": "b3bf2bb0edd284fee1013f178477f7ad1b51cef912cc077220a47f20a53822e9",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneDNN.txt",
+     "sha256": "9117585dfc6b5cd0fafc063312f28a86ec82eb97bf68316dcefcaaa7fc11428e",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneDNN.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneTBB.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneTBB.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "oidndenoise",
+   "project": "Intel Open Image Denoise",
+   "version": "2.3.1",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/oidn",
+   "note": "Open Image Denoise's command-line denoiser.",
+   "text": "oidn-2.3.1-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "oidn-2.3.1-third-party-programs.txt",
+     "sha256": "b3bf2bb0edd284fee1013f178477f7ad1b51cef912cc077220a47f20a53822e9",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneDNN.txt",
+     "sha256": "9117585dfc6b5cd0fafc063312f28a86ec82eb97bf68316dcefcaaa7fc11428e",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneDNN.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneTBB.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneTBB.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "oidndenoise.exe",
+   "project": "Intel Open Image Denoise",
+   "version": "2.3.1",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/oidn",
+   "note": "Open Image Denoise's command-line denoiser.",
+   "text": "oidn-2.3.1-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "oidn-2.3.1-third-party-programs.txt",
+     "sha256": "b3bf2bb0edd284fee1013f178477f7ad1b51cef912cc077220a47f20a53822e9",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneDNN.txt",
+     "sha256": "9117585dfc6b5cd0fafc063312f28a86ec82eb97bf68316dcefcaaa7fc11428e",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneDNN.txt"
+    },
+    {
+     "text": "oidn-2.3.1-third-party-programs-oneTBB.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/RenderKit/oidn/v2.3.1/third-party-programs-oneTBB.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "libtbb*.so*",
+   "project": "oneAPI Threading Building Blocks (oneTBB)",
+   "version": "2021.12.0",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/uxlfoundation/oneTBB",
+   "text": "onetbb-2021.12.0-LICENSE.txt",
+   "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package onetbb/2021.12.0, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "onetbb-2021.12.0-third-party-programs.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/uxlfoundation/oneTBB/v2021.12.0/third-party-programs.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "tbb12.dll",
+   "project": "oneAPI Threading Building Blocks (oneTBB)",
+   "version": "2021.12.0",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/uxlfoundation/oneTBB",
+   "text": "onetbb-2021.12.0-LICENSE.txt",
+   "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package onetbb/2021.12.0, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "onetbb-2021.12.0-third-party-programs.txt",
+     "sha256": "c775ef5f682d9eb1abba56c3ea58b521e4b0ad2dc435e79d3f4fac49c65f3b4a",
+     "source": "https://raw.githubusercontent.com/uxlfoundation/oneTBB/v2021.12.0/third-party-programs.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "embree3.dll",
+   "project": "Intel Embree",
+   "version": "3.13.5",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/embree",
+   "text": "embree-3.13.5-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package embree3/3.13.5, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "embree-3.13.5-third-party-programs.txt",
+     "sha256": "f8696b139ae7c11f80405142320c814e4413756bc2783f022d2000f92d6befd9",
+     "source": "https://raw.githubusercontent.com/RenderKit/embree/v3.13.5/third-party-programs.txt"
+    }
+   ]
+  },
+  {
+   "pattern": "msvcp140*.dll",
+   "project": "Microsoft Visual C++ runtime",
+   "version": "14.x",
+   "licence": "LicenseRef-Microsoft-Visual-Studio-Distributable-Code",
+   "url": "https://learn.microsoft.com/visualstudio/releases/2022/redistribution",
+   "text": "microsoft-visual-cpp-runtime.txt",
+   "sha256": "5682cab330519bc1db7b2b6264476f1a34e269345671f0531e57502e61f46cd9",
+   "source": "written for this project from Microsoft's terms for Visual Studio's distributable code"
+  },
+  {
+   "pattern": "vcomp140.dll",
+   "project": "Microsoft Visual C++ OpenMP runtime",
+   "version": "14.x",
+   "licence": "LicenseRef-Microsoft-Visual-Studio-Distributable-Code",
+   "url": "https://learn.microsoft.com/visualstudio/releases/2022/redistribution",
+   "text": "microsoft-visual-cpp-runtime.txt",
+   "sha256": "5682cab330519bc1db7b2b6264476f1a34e269345671f0531e57502e61f46cd9",
+   "source": "written for this project from Microsoft's terms for Visual Studio's distributable code"
+  },
+  {
+   "pattern": "libgomp.so*",
+   "project": "GNU Offloading and Multi Processing Runtime Library (libgomp, GCC)",
+   "version": "the manylinux_2_28 toolchain's (symbol versions up to GOMP_5.0.1)",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "url": "https://gcc.gnu.org/",
+   "text": "gcc-14.2.0-COPYING.RUNTIME.txt",
+   "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+   "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING.RUNTIME",
+   "extraTexts": [
+    {
+     "text": "gcc-14.2.0-COPYING3.txt",
+     "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+     "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING3"
+    }
+   ]
+  },
+  {
+   "pattern": "libscipy_openblas64_.so",
+   "project": "OpenBLAS, with LAPACK and the GCC runtime, as numpy builds it",
+   "version": "numpy 2.5.5's",
+   "licence": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1",
+   "url": "https://github.com/OpenMathLib/OpenBLAS",
+   "file": "numpy-2.5.5.dist-info/licenses/LICENSE.txt"
+  },
+  {
+   "pattern": "libscipy_openblas64_.dll",
+   "project": "OpenBLAS, with LAPACK and the GCC runtime, as numpy builds it",
+   "version": "numpy 2.5.5's",
+   "licence": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1",
+   "url": "https://github.com/OpenMathLib/OpenBLAS",
+   "file": "numpy-2.5.5.dist-info/licenses/LICENSE.txt"
+  },
+  {
+   "pattern": "libavif.so*",
+   "project": "libavif",
+   "version": "1.4.2",
+   "licence": "BSD-2-Clause",
+   "url": "https://github.com/AOMediaCodec/libavif",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libbrotli*.so*",
+   "project": "Brotli",
+   "version": "1.2.0",
+   "licence": "MIT",
+   "url": "https://github.com/google/brotli",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libfreetype.so*",
+   "project": "FreeType",
+   "version": "2.14.3",
+   "licence": "FTL",
+   "url": "https://freetype.org/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libharfbuzz.so*",
+   "project": "HarfBuzz",
+   "version": "14.5.0",
+   "licence": "MIT",
+   "url": "https://harfbuzz.github.io/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libjpeg.so*",
+   "project": "libjpeg-turbo",
+   "version": "3.2.0",
+   "licence": "IJG AND BSD-3-Clause",
+   "url": "https://libjpeg-turbo.org/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "liblcms2.so*",
+   "project": "Little CMS",
+   "version": "2.19.1",
+   "licence": "MIT",
+   "url": "https://www.littlecms.com/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "liblzma.so*",
+   "project": "XZ Utils (liblzma)",
+   "version": "5.8.4",
+   "licence": "0BSD",
+   "url": "https://tukaani.org/xz/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libopenjp2.so*",
+   "project": "OpenJPEG",
+   "version": "2.5.4",
+   "licence": "BSD-2-Clause",
+   "url": "https://www.openjpeg.org/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libpng16.so*",
+   "project": "libpng",
+   "version": "1.6.58",
+   "licence": "libpng-2.0",
+   "url": "http://www.libpng.org/pub/png/libpng.html",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libsharpyuv.so*",
+   "project": "libwebp (libsharpyuv)",
+   "version": "1.6.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://chromium.googlesource.com/webm/libwebp",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libwebp*.so*",
+   "project": "libwebp",
+   "version": "1.6.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://chromium.googlesource.com/webm/libwebp",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libtiff.so*",
+   "project": "libtiff",
+   "version": "4.7.2",
+   "licence": "libtiff",
+   "url": "https://libtiff.gitlab.io/libtiff/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libxau.so*",
+   "project": "libXau",
+   "version": "1.0.9",
+   "licence": "MIT",
+   "url": "https://gitlab.freedesktop.org/xorg/lib/libxau",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libxcb.so*",
+   "project": "libxcb",
+   "version": "1.17.0",
+   "licence": "X11",
+   "url": "https://xcb.freedesktop.org/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libzstd.so*",
+   "project": "Zstandard",
+   "version": "1.5.7",
+   "licence": "BSD-3-Clause",
+   "url": "https://facebook.github.io/zstd/",
+   "file": "pillow-13.0.0.dist-info/licenses/LICENSE",
+   "note": "Bundled by Pillow 13.0.0, whose licence file reproduces its text."
+  },
+  {
+   "pattern": "libnvrtc*.so*",
+   "project": "NVIDIA CUDA runtime compiler (NVRTC)",
+   "version": "12.8.93",
+   "licence": "LicenseRef-NVIDIA-CUDA-Toolkit-EULA",
+   "url": "https://developer.nvidia.com/cuda-toolkit",
+   "file": "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt",
+   "note": "Not under the Apache License 2.0: see section 6."
+  },
+  {
+   "pattern": "nvrtc*.dll",
+   "project": "NVIDIA CUDA runtime compiler (NVRTC)",
+   "version": "12.8.93",
+   "licence": "LicenseRef-NVIDIA-CUDA-Toolkit-EULA",
+   "url": "https://developer.nvidia.com/cuda-toolkit",
+   "file": "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt",
+   "note": "Not under the Apache License 2.0: see section 6."
+  }
+ ],
+ "linkedSource": "The libraries compiled into pyluxcore's extension (pyluxcore.pyd, pyluxcore.cpython-313-x86_64-linux-gnu.so) leave no file of their own. This list is taken from LuxCore's dependency build and checked against the binaries: the source of pyluxcore 2.10.1 is LuxCore's tag wheels-v2.10.1 (https://github.com/LuxCoreRender/LuxCore/tree/wheels-v2.10.1, commit 54ee101247f51b12e666bcdb333e39138d78a41c); its build-helpers/build-settings.json names the dependency release LuxCoreDeps v1.0.0 (https://github.com/LuxCoreRender/LuxCoreDeps/releases/tag/v1.0.0, commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), whose Conan recipe (conanfile.py and conan-profiles/) and package list (pkglist.json in luxcore-deps-ubuntu-latest.zip and luxcore-deps-windows-latest.zip) give every library, its version and whether it is built static. The libraries' licence texts below are copied from those packages' licenses/ folders unless a row says otherwise. Build tools (Bison, Flex, Ninja, Doxygen and their own dependencies) and the libraries only LuxCore's sample programs use (Dear ImGui, GLFW, ImGuiFileDialog) are left out; Open Image Denoise, oneTBB and, on Windows, Embree are separate files (section 4).",
+ "linked": [
+  {
+   "project": "Boost",
+   "version": "1.84.0",
+   "licence": "BSL-1.0",
+   "url": "https://www.boost.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: boost/1.84.0, built static. Strings in the extension: Linux: \"Boost 1.84.0\", \"boost::\"; Windows: \"Boost 1.84.0\", \"boost::\", \"@boost@@\"",
+   "text": "boost-1.84.0-LICENSE_1_0.txt",
+   "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package boost/1.84.0, licenses/LICENSE_1_0.txt"
+  },
+  {
+   "project": "OpenImageIO",
+   "version": "2.5.18.0",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/AcademySoftwareFoundation/OpenImageIO",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: openimageio/2.5.18.0, built static. Strings in the extension: Linux: \"OpenImageIO\", \"OIIO\"; Windows: \"OpenImageIO\", \"OIIO\"",
+   "text": "openimageio-2.5.18.0-LICENSE.md.txt",
+   "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package openimageio/2.5.18.0, licenses/LICENSE.md",
+   "extraTexts": [
+    {
+     "text": "openimageio-2.5.18.0-THIRD-PARTY.md.txt",
+     "sha256": "8ed8420b86ca8b4385dfe3a30dae6bd9f8bee03cfa739f2f2c8ffd717ff2d0cf",
+     "source": "https://raw.githubusercontent.com/AcademySoftwareFoundation/OpenImageIO/v2.5.18.0/THIRD-PARTY.md"
+    }
+   ]
+  },
+  {
+   "project": "OpenColorIO",
+   "version": "2.4.2",
+   "licence": "BSD-3-Clause",
+   "url": "https://opencolorio.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: opencolorio/2.4.2, built static. Strings in the extension: Linux: \"OpenColorIO\"; Windows: \"OpenColorIO\"",
+   "text": "opencolorio-2.4.2-LICENSE.txt",
+   "sha256": "82a40c52065ee968aa62015735e84378ac11425db7a233e6a2dcd2c83fc24276",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package opencolorio/2.4.2, licenses/LICENSE",
+   "extraTexts": [
+    {
+     "text": "opencolorio-2.4.2-THIRD-PARTY.md.txt",
+     "sha256": "2e0df1b675fcd133b78360b4d40539518ea1c2081be68e91a456fb9db51c5009",
+     "source": "https://raw.githubusercontent.com/AcademySoftwareFoundation/OpenColorIO/v2.4.2/THIRD-PARTY.md"
+    }
+   ]
+  },
+  {
+   "project": "OpenEXR",
+   "version": "3.3.3",
+   "licence": "BSD-3-Clause",
+   "url": "https://openexr.com/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: openexr/3.3.3, built static. Strings in the extension: Linux: \"OpenEXR 3.3.3\", \"Imf_3_3\"; Windows: \"OpenEXR 3.3.3\", \"Imf_3_3\"",
+   "text": "openexr-3.3.3-LICENSE.md.txt",
+   "sha256": "84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package openexr/3.3.3, licenses/LICENSE.md"
+  },
+  {
+   "project": "Imath",
+   "version": "3.1.9",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/AcademySoftwareFoundation/Imath",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: imath/3.1.9, built static. Strings in the extension: Linux: \"Imath_3_1\", \"Imath\"; Windows: \"Imath_3_1\", \"Imath\"",
+   "text": "imath-3.1.9-LICENSE.md.txt",
+   "sha256": "c20236d3b39fd20eba8e3d1fb3b892a5483df2e7d8d61bf43f165d3fac22f601",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package imath/3.1.9, licenses/LICENSE.md"
+  },
+  {
+   "project": "OpenVDB",
+   "version": "11.0.0",
+   "licence": "Apache-2.0",
+   "url": "https://www.openvdb.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: openvdb/11.0.0, built static. Strings in the extension: Linux: \"openvdb\", \"OpenVDB\"; Windows: \"openvdb\", \"OpenVDB\"",
+   "text": "openvdb-11.0.0-LICENSE.txt",
+   "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package openvdb/11.0.0, licenses/LICENSE"
+  },
+  {
+   "project": "C-Blosc",
+   "version": "1.21.5",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/Blosc/c-blosc",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: c-blosc/1.21.5, built static. Strings in the extension: Linux: \"blosc\"; Windows: \"blosc\"",
+   "text": "c-blosc-1.21.5-LICENSE.txt",
+   "sha256": "22623131a9b9f6a86a4dc6b9bccbb1d2aeb390df86bca00fc727af24735c2fae",
+   "source": "https://raw.githubusercontent.com/Blosc/c-blosc/v1.21.5/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "c-blosc-1.21.5-FASTLZ.txt",
+     "sha256": "cf52909e6ed770fe81511ba62d4ebee13185d30a37d0fd7de2b56685e288ab38",
+     "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package c-blosc/1.21.5, licenses/FASTLZ.txt"
+    },
+    {
+     "text": "c-blosc-1.21.5-BITSHUFFLE.txt",
+     "sha256": "ef357c2061cf67db298f9f1565572ee229ad9263582a9f9d0ebff5094f5d10ac",
+     "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package c-blosc/1.21.5, licenses/BITSHUFFLE.txt"
+    }
+   ]
+  },
+  {
+   "project": "LZ4 (library)",
+   "version": "1.9.4",
+   "licence": "BSD-2-Clause",
+   "url": "https://github.com/lz4/lz4",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: lz4/1.9.4, built static. Strings in the extension: Linux: \"LZ4_\", \"lz4\"; Windows: \"lz4\"",
+   "text": "lz4-1.9.4-lib-LICENSE.txt",
+   "sha256": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+   "source": "https://raw.githubusercontent.com/lz4/lz4/v1.9.4/lib/LICENSE"
+  },
+  {
+   "project": "Snappy",
+   "version": "1.1.10",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/google/snappy",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: snappy/1.1.10, built static. Strings in the extension: Linux: \"snappy\", \"Snappy\"; Windows: \"snappy\", \"Snappy\"",
+   "text": "snappy-1.1.10-COPYING.txt",
+   "sha256": "55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package snappy/1.1.10, licenses/COPYING"
+  },
+  {
+   "project": "Zstandard",
+   "version": "1.5.7",
+   "licence": "BSD-3-Clause",
+   "url": "https://facebook.github.io/zstd/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: zstd/1.5.7, built static. Strings in the extension: Linux: \"ZSTD_\", \"zstd\"; Windows: \"ZSTD_\", \"zstd\"",
+   "text": "zstd-1.5.7-LICENSE.txt",
+   "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package zstd/1.5.7, licenses/LICENSE"
+  },
+  {
+   "project": "zlib",
+   "version": "1.3.1",
+   "licence": "Zlib",
+   "url": "https://zlib.net/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: zlib/1.3.1, built static. Strings in the extension: Linux: \"inflate 1.3.1\", \"deflate 1.3.1\"; Windows: \"inflate 1.3.1\", \"deflate 1.3.1\"",
+   "text": "zlib-1.3.1-LICENSE.txt",
+   "sha256": "cd71bb78391bd288dfcce9b381e3bd847eaa18ecff0fe93aff33510e21c4b65d",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package zlib/1.3.1, licenses/LICENSE"
+  },
+  {
+   "project": "bzip2",
+   "version": "1.0.8",
+   "licence": "bzip2-1.0.6",
+   "url": "https://sourceware.org/bzip2/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: bzip2/1.0.8, built static. Strings in the extension: Linux: \"bzip2/libbzip2\", \"BZ2_\"; Windows: \"bzip2/libbzip2\"",
+   "text": "bzip2-1.0.8-LICENSE.txt",
+   "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package bzip2/1.0.8, licenses/LICENSE"
+  },
+  {
+   "project": "XZ Utils (liblzma)",
+   "version": "5.4.5",
+   "licence": "LicenseRef-Public-Domain",
+   "url": "https://tukaani.org/xz/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: xz_utils/5.4.5, built static. Strings in the extension: Linux: \"lzma_\", \"LZMA2\", \"liblzma\"; Windows: \"lzma_\", \"LZMA2\", \"liblzma\"",
+   "note": "liblzma 5.4 is in the public domain.",
+   "text": "xz-5.4.5-COPYING.txt",
+   "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package xz_utils/5.4.5, licenses/COPYING"
+  },
+  {
+   "project": "Intel Embree",
+   "version": "3.13.5",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/RenderKit/embree",
+   "platforms": [
+    "linux-x86_64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: embree3/3.13.5, built static. Strings in the extension: Linux: \"embree\", \"Embree\"",
+   "note": "On Windows Embree is the separate file embree3.dll (section 4).",
+   "text": "embree-3.13.5-LICENSE.txt",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package embree3/3.13.5, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "embree-3.13.5-third-party-programs.txt",
+     "sha256": "f8696b139ae7c11f80405142320c814e4413756bc2783f022d2000f92d6befd9",
+     "source": "https://raw.githubusercontent.com/RenderKit/embree/v3.13.5/third-party-programs.txt"
+    }
+   ]
+  },
+  {
+   "project": "OpenSubdiv",
+   "version": "3.6.0",
+   "licence": "LicenseRef-OpenSubdiv-Modified-Apache-2.0",
+   "url": "https://graphics.pixar.com/opensubdiv/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: opensubdiv/3.6.0@luxcore/luxcore, built static. Strings in the extension: Linux: \"OpenSubdiv\", \"Osd\"; Windows: \"OpenSubdiv\", \"Osd\"",
+   "note": "Pixar's Modified Apache 2.0 License (the Apache License 2.0 with a changed trademark section).",
+   "text": "opensubdiv-3.6.0-LICENSE.txt",
+   "sha256": "c52718780b46e8c7ea48b9ae0406061d4918761e385b6e024571a37c6d02dd95",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package opensubdiv/3.6.0@luxcore/luxcore, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "opensubdiv-3.6.0-NOTICE.txt",
+     "sha256": "c9a283f0d3752b74d348a57e1d45e71cf69651ce6cbdce866983e459f6422c7c",
+     "source": "https://raw.githubusercontent.com/PixarAnimationStudios/OpenSubdiv/v3_6_0/NOTICE.txt"
+    }
+   ]
+  },
+  {
+   "project": "libtiff",
+   "version": "4.6.0",
+   "licence": "libtiff",
+   "url": "https://libtiff.gitlab.io/libtiff/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libtiff/4.6.0, built static. Strings in the extension: Linux: \"LIBTIFF, Version 4.6.0\"; Windows: \"LIBTIFF, Version 4.6.0\"",
+   "text": "libtiff-4.6.0-LICENSE.md.txt",
+   "sha256": "0780558a8bfba0af1160ec1ff11ade4f41c0d7deafd6ecfc796b492a788e380d",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libtiff/4.6.0, licenses/LICENSE.md"
+  },
+  {
+   "project": "libdeflate",
+   "version": "1.22",
+   "licence": "MIT",
+   "url": "https://github.com/ebiggers/libdeflate",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libdeflate/1.22, built static. Strings in the extension: Linux: \"libdeflate\"; Windows: none found",
+   "text": "libdeflate-1.22-COPYING.txt",
+   "sha256": "4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libdeflate/1.22, licenses/COPYING"
+  },
+  {
+   "project": "Independent JPEG Group's libjpeg",
+   "version": "9e",
+   "licence": "IJG",
+   "url": "https://www.ijg.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libjpeg/9e, built static. Strings in the extension: Linux: \"Thomas G. Lane, Guido Vollbeding\", \"JPEG 9e\"; Windows: \"Thomas G. Lane, Guido Vollbeding\", \"JPEG 9e\"",
+   "note": "This software is based in part on the work of the Independent JPEG Group.",
+   "text": "libjpeg-9e-README.txt",
+   "sha256": "50c1c5978d490c7f13062d91c4b89affc83774f87bc4568a714f748b62a5b216",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libjpeg/9e, licenses/README"
+  },
+  {
+   "project": "JBIG-KIT (libjbig)",
+   "version": "20160605 snapshot (its jbig.c reads \"JBIG-KIT 1.6\")",
+   "licence": "GPL-2.0-or-later",
+   "url": "https://www.cl.cam.ac.uk/~mgk25/jbigkit/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: jbig/20160605, built static. Strings in the extension: Linux: \"JBIG-KIT\"; Windows: \"JBIG-KIT\"",
+   "note": "Copyright Markus Kuhn. Linked into pyluxcore through libtiff's JBIG codec. It is under the GNU General Public License, not the Apache License 2.0: its source is at https://github.com/ImageMagick/jbig/archive/5d8f5f6fa71766ced5e828bf7bfff642ddb8a6ad.zip (the archive the recipe builds), and the source of LuxCore 2.10.1 and of its dependency build at the URLs in this section's opening paragraph.",
+   "text": "jbig-20160605-COPYING.txt",
+   "sha256": "91df39d1816bfb17a4dda2d3d2c83b1f6f2d38d53e53e41e8f97ad5ac46a0cad",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package jbig/20160605, licenses/COPYING"
+  },
+  {
+   "project": "libwebp",
+   "version": "1.3.2",
+   "licence": "BSD-3-Clause",
+   "url": "https://chromium.googlesource.com/webm/libwebp",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libwebp/1.3.2, built static. Strings in the extension: Linux: \"WebP\"; Windows: \"WebP\"",
+   "text": "libwebp-1.3.2-COPYING.txt",
+   "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libwebp/1.3.2, licenses/COPYING"
+  },
+  {
+   "project": "pugixml",
+   "version": "1.14",
+   "licence": "MIT",
+   "url": "https://pugixml.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: pugixml/1.14, built static. Strings in the extension: Linux: \"pugixml\", \"pugi\"; Windows: \"pugixml\", \"pugi\"",
+   "text": "pugixml-1.14-LICENSE.txt",
+   "sha256": "61a4e83db23c737423e3ee4b071440d22b40cd1c98b0c2fa4f29191f4bb6061b",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package pugixml/1.14, licenses/LICENSE"
+  },
+  {
+   "project": "libsquish",
+   "version": "1.15",
+   "licence": "MIT",
+   "url": "https://sourceforge.net/projects/libsquish/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libsquish/1.15, built static (required by OpenImageIO's recipe; no identifying string was found, so it may not be linked in). Strings in the extension: Linux: none found; Windows: none found",
+   "text": "libsquish-1.15-LICENSE.txt",
+   "sha256": "a6b8c383bf3ab28460d6507484d605dd722e03971606f0cd3032a3af682b63a5",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libsquish/1.15, licenses/LICENSE.txt"
+  },
+  {
+   "project": "libpng",
+   "version": "1.6.47",
+   "licence": "libpng-2.0",
+   "url": "http://www.libpng.org/pub/png/libpng.html",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libpng/1.6.47, built static. Strings in the extension: Linux: \"libpng version 1.6.47\"; Windows: none found",
+   "text": "libpng-1.6.47-LICENSE.txt",
+   "sha256": "16d9daaafbf63a31a5bdc91d4600972548fef5aaa1244202393288dbd079c49a",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libpng/1.6.47, licenses/LICENSE"
+  },
+  {
+   "project": "FreeType",
+   "version": "2.13.2",
+   "licence": "FTL",
+   "url": "https://freetype.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: freetype/2.13.2, built static. Strings in the extension: Linux: \"FT_Init_FreeType\", \"FreeType\", \"Freetype\", \"FT_Err\"; Windows: \"Freetype\"",
+   "note": "Portions of this software are copyright (C) 2023 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used here under the FreeType License (FTL), one of its two licences.",
+   "text": "freetype-2.13.2-FTL.txt",
+   "sha256": "08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package freetype/2.13.2, licenses/FTL.TXT"
+  },
+  {
+   "project": "Brotli",
+   "version": "1.1.0",
+   "licence": "MIT",
+   "url": "https://github.com/google/brotli",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: brotli/1.1.0, built static. Strings in the extension: Linux: \"Brotli\", \"brotli\"; Windows: none found",
+   "text": "brotli-1.1.0-LICENSE.txt",
+   "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package brotli/1.1.0, licenses/LICENSE"
+  },
+  {
+   "project": "HDF5",
+   "version": "1.14.3",
+   "licence": "BSD-3-Clause",
+   "url": "https://www.hdfgroup.org/solutions/hdf5/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: hdf5/1.14.3, built static (required by OpenImageIO's recipe; no identifying string was found, and OpenImageIO's own list of the libraries it was built with, a string in the extension, does not name it, so it may not be linked in). Strings in the extension: Linux: none found; Windows: none found",
+   "text": "hdf5-1.14.3-COPYING.txt",
+   "sha256": "cacfb8c9d891e4b0514396e319f626a55f74e43f9fb539eecd1aa52dacf8b7e7",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package hdf5/1.14.3, licenses/COPYING"
+  },
+  {
+   "project": "Expat",
+   "version": "2.7.1",
+   "licence": "MIT",
+   "url": "https://libexpat.github.io/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: expat/2.7.1, built static. Strings in the extension: Linux: \"expat_2.7.1\", \"expat\"; Windows: \"expat\"",
+   "text": "expat-2.7.1-COPYING.txt",
+   "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package expat/2.7.1, licenses/COPYING"
+  },
+  {
+   "project": "pystring",
+   "version": "1.1.4",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/imageworks/pystring",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: pystring/1.1.4, built static. Strings in the extension: Linux: \"pystring\"; Windows: none found",
+   "text": "pystring-1.1.4-LICENSE.txt",
+   "sha256": "f7f060301402ea0b5c507b865b1a9de037d4d7b24f37422a93b70fe9c7a9b78a",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package pystring/1.1.4, licenses/LICENSE"
+  },
+  {
+   "project": "yaml-cpp",
+   "version": "0.8.0",
+   "licence": "MIT",
+   "url": "https://github.com/jbeder/yaml-cpp",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: yaml-cpp/0.8.0, built static. Strings in the extension: Linux: \"YAML\", \"yaml-cpp\"; Windows: \"YAML\", \"yaml-cpp\"",
+   "text": "yaml-cpp-0.8.0-LICENSE.txt",
+   "sha256": "aa6fcc27be034e41e21dd832f9175bfe694a48491d9e14ff0fa278e19ad14f1b",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package yaml-cpp/0.8.0, licenses/LICENSE"
+  },
+  {
+   "project": "Little CMS",
+   "version": "2.16",
+   "licence": "MIT",
+   "url": "https://www.littlecms.com/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: lcms/2.16, built static (required by the OpenImageIO and OpenColorIO recipes; no identifying string was found, so it may not be linked in). Strings in the extension: Linux: none found; Windows: none found",
+   "text": "lcms-2.16-LICENSE.txt",
+   "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package lcms/2.16, licenses/LICENSE"
+  },
+  {
+   "project": "GIFLIB",
+   "version": "5.2.1",
+   "licence": "MIT",
+   "url": "https://giflib.sourceforge.net/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: giflib/5.2.1, built static. Strings in the extension: Linux: \"DGif\", \"GIF89a\"; Windows: \"GIF89a\"",
+   "text": "giflib-5.2.1-COPYING.txt",
+   "sha256": "0c9b7990ecdca88b676db232c226548ac408b279f550d424d996f0d83591dd8e",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package giflib/5.2.1, licenses/COPYING"
+  },
+  {
+   "project": "OpenJPEG",
+   "version": "2.5.2",
+   "licence": "BSD-2-Clause",
+   "url": "https://www.openjpeg.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: openjpeg/2.5.2, built static. Strings in the extension: Linux: \"opj_\", \"OpenJPEG\"; Windows: \"opj_\", \"OpenJPEG\"",
+   "text": "openjpeg-2.5.2-LICENSE.txt",
+   "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package openjpeg/2.5.2, licenses/LICENSE"
+  },
+  {
+   "project": "Ptex",
+   "version": "2.4.2",
+   "licence": "BSD-3-Clause",
+   "url": "https://ptex.us/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: ptex/2.4.2, built static. Strings in the extension: Linux: \"Ptex\"; Windows: \"Ptex\"",
+   "text": "ptex-2.4.2-LICENSE.txt",
+   "sha256": "05f9c3eca10676f37a6eec97d02f0cd6187bc30190cbd191d6f965908e4e8154",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package ptex/2.4.2, licenses/LICENSE"
+  },
+  {
+   "project": "minizip-ng",
+   "version": "4.0.3",
+   "licence": "Zlib",
+   "url": "https://github.com/zlib-ng/minizip-ng",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: minizip-ng/4.0.3, built static. Strings in the extension: Linux: \"mz_zip\"; Windows: none found",
+   "text": "minizip-ng-4.0.3-LICENSE.txt",
+   "sha256": "675181c03fc1302a1c8554c00f7be9bb420c5dbc9dcc2013433cec144413de03",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package minizip-ng/4.0.3, licenses/LICENSE"
+  },
+  {
+   "project": "OpenSSL",
+   "version": "3.4.1",
+   "licence": "Apache-2.0",
+   "url": "https://www.openssl.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: openssl/3.4.1, built static. Strings in the extension: Linux: \"CRYPTOGAMS\", \"OPENSSL\"; Windows: none found",
+   "note": "Linked in through minizip-ng's encryption.",
+   "text": "openssl-3.4.1-LICENSE.txt",
+   "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package openssl/3.4.1, licenses/LICENSE.txt"
+  },
+  {
+   "project": "GNU libiconv",
+   "version": "1.17",
+   "licence": "LGPL-2.1-or-later",
+   "url": "https://www.gnu.org/software/libiconv/",
+   "platforms": [
+    "linux-x86_64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: libiconv/1.17, built static. Strings in the extension: Linux: \"libiconv\", \"iconv\"",
+   "note": "Linked into the Linux extension through minizip-ng (the Windows build leaves it out). It is under the GNU Lesser General Public License: its source is at https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz.",
+   "text": "libiconv-1.17-COPYING.LIB.txt",
+   "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package libiconv/1.17, licenses/COPYING.LIB"
+  },
+  {
+   "project": "{fmt}",
+   "version": "11.0.2",
+   "licence": "MIT",
+   "url": "https://fmt.dev/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: fmt/11.0.2@luxcore/luxcore, built static. Strings in the extension: Linux: none found; Windows: \"@fmt@@\"",
+   "note": "Header-only, compiled in.",
+   "text": "fmt-11.0.2-LICENSE.txt",
+   "sha256": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package fmt/11.0.2@luxcore/luxcore, licenses/LICENSE"
+  },
+  {
+   "project": "spdlog",
+   "version": "1.15.0",
+   "licence": "MIT",
+   "url": "https://github.com/gabime/spdlog",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: spdlog/1.15.0, built static. Strings in the extension: Linux: \"spdlog\"; Windows: \"spdlog\"",
+   "note": "Header-only, compiled in.",
+   "text": "spdlog-1.15.0-LICENSE.txt",
+   "sha256": "334d9489bed5e2c83623466b81621e6a3883a8a87de8b4751d6faa2b57b5444f",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package spdlog/1.15.0, licenses/LICENSE"
+  },
+  {
+   "project": "JSON for Modern C++ (nlohmann/json)",
+   "version": "3.11.3",
+   "licence": "MIT",
+   "url": "https://github.com/nlohmann/json",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: nlohmann_json/3.11.3, built static. Strings in the extension: Linux: \"nlohmann\"; Windows: \"nlohmann\"",
+   "note": "Header-only, compiled in.",
+   "text": "nlohmann-json-3.11.3-LICENSE.MIT.txt",
+   "sha256": "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package nlohmann_json/3.11.3, licenses/LICENSE.MIT"
+  },
+  {
+   "project": "pybind11",
+   "version": "2.13.6",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/pybind/pybind11",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: pybind11/2.13.6, built static. Strings in the extension: Linux: \"pybind11\"; Windows: \"pybind11\"",
+   "note": "Header-only, compiled in.",
+   "text": "pybind11-2.13.6-LICENSE.txt",
+   "sha256": "83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package pybind11/2.13.6, licenses/LICENSE"
+  },
+  {
+   "project": "Eigen",
+   "version": "3.4.0",
+   "licence": "MPL-2.0",
+   "url": "https://eigen.tuxfamily.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: eigen/3.4.0, built static. Strings in the extension: Linux: \"Eigen\"; Windows: none found",
+   "note": "Header-only, compiled in. Its source code is available at https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz.",
+   "text": "eigen-3.4.0-COPYING.MPL2.txt",
+   "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package eigen/3.4.0, licenses/COPYING.MPL2"
+  },
+  {
+   "project": "robin-hood-hashing",
+   "version": "3.11.5",
+   "licence": "MIT",
+   "url": "https://github.com/martinus/robin-hood-hashing",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: robin-hood-hashing/3.11.5, built static. Strings in the extension: Linux: \"robin_hood\"; Windows: \"robin_hood\"",
+   "note": "Header-only, compiled in.",
+   "text": "robin-hood-hashing-3.11.5-LICENSE.txt",
+   "sha256": "686cf8d62cc44fecff4be967238aba89665f9b6acf8a728987801ffc3a626bc7",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package robin-hood-hashing/3.11.5, licenses/LICENSE"
+  },
+  {
+   "project": "robin-map (tsl)",
+   "version": "1.2.1",
+   "licence": "MIT",
+   "url": "https://github.com/Tessil/robin-map",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: tsl-robin-map/1.2.1, built static. Strings in the extension: Linux: \"tsl-robin-map\"; Windows: \"tsl-robin-map\"",
+   "note": "Header-only, compiled into OpenImageIO.",
+   "text": "tsl-robin-map-1.2.1-LICENSE.txt",
+   "sha256": "11f2c685ba565a31aef1219f63a7a8845602c97bff70016b9e3278dfe51a2ec5",
+   "source": "https://raw.githubusercontent.com/Tessil/robin-map/v1.2.1/LICENSE"
+  },
+  {
+   "project": "Blender's header files (type definitions for pyluxcore's Blender functions)",
+   "version": "4.2.3",
+   "licence": "GPL-2.0-or-later",
+   "url": "https://www.blender.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCoreDeps v1.0.0 (commit 1324a0b6fb4d657aa545a5a9fc2621aa88340f18), the dependency release that LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c) names in build-helpers/build-settings.json: blender-types/4.2.3@luxcore/luxcore, built static. Strings in the extension: Linux: \"blender\"; Windows: \"blender\"",
+   "note": "Copyright Blender Authors. The recipe (LuxCoreDeps local-conan-recipes/blender-types) copies DNA_*.h, IMB_imbuf_types.hh, RE_pipeline.h and mathutils.h from Blender 4.2.3, whose source is at https://github.com/blender/blender/archive/refs/tags/v4.2.3.zip; pyluxcore compiles its Blender functions against them.",
+   "text": "jbig-20160605-COPYING.txt",
+   "sha256": "91df39d1816bfb17a4dda2d3d2c83b1f6f2d38d53e53e41e8f97ad5ac46a0cad",
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package jbig/20160605, licenses/COPYING"
+  },
+  {
+   "project": "Bayesian Collaborative Denoiser (BCD)",
+   "version": "1.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/superboubek/bcd",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): deps/bcd-1.1, compiled into pyluxcore by src/slg/CMakeLists.txt (BCD_SRCS). Strings in the extension: Linux: \"BCD\"; Windows: \"BCD\", \"@bcd@@\"",
+   "text": "luxcore-bcd-1.1-LICENSE.txt",
+   "sha256": "317162b7e39e3350ec0bac4e6bd56e69086c53ae6b6cac30f70ebeda92923e0c",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/deps/bcd-1.1/LICENSE.txt, commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "CUDA Extension Wrangler (cuew)",
+   "version": "LuxCore's copy",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/CudaWrangler/cuew",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): deps/cuew, compiled into pyluxcore by src/luxrays/CMakeLists.txt. Strings in the extension: Linux: \"cuew\", \"cuInit\"; Windows: \"cuInit\"",
+   "text": "luxcore-cuew-notice.txt",
+   "sha256": "a8ab888dbbb51aef186a1a4a62d16e9d71be7b6879544c161479fc9635f69f51",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/deps/cuew/src/cuew.cpp (lines 1-15), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "OpenCL Extension Wrangler (clew)",
+   "version": "LuxCore's copy",
+   "licence": "BSL-1.0",
+   "url": "https://github.com/martijnberger/clew",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): deps/clew, compiled into pyluxcore by src/luxrays/CMakeLists.txt. Strings in the extension: Linux: \"clew\", \"clGetPlatformIDs\"; Windows: \"clGetPlatformIDs\"",
+   "text": "luxcore-clew-notice.txt",
+   "sha256": "fcfae1271ab78d9075a4229db6dc6493f67fc267817a40068596bb043000e712",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/deps/clew/src/clew.cpp (lines 1-7), commit 54ee101247f51b12e666bcdb333e39138d78a41c",
+   "extraTexts": [
+    {
+     "text": "boost-1.84.0-LICENSE_1_0.txt",
+     "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+     "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package boost/1.84.0, licenses/LICENSE_1_0.txt"
+    }
+   ]
+  },
+  {
+   "project": "NVIDIA OptiX 7.1 headers",
+   "version": "7.1.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://developer.nvidia.com/rtx/ray-tracing/optix",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): deps/optix-7.1.0/include, compiled into pyluxcore by the include path of CMakeLists.txt. Strings in the extension: Linux: \"optix\"; Windows: \"optix\"",
+   "text": "luxcore-optix-7.1.0-notice.txt",
+   "sha256": "51c6e4cbeabf1124268924735878c8dae7045f2c3abb42ef69f384d3da23dce6",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/deps/optix-7.1.0/include/optix_stubs.h (lines 1-27), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "RPly",
+   "version": "1.01",
+   "licence": "MIT",
+   "url": "https://w3.impa.br/~diego/software/rply/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): src/luxrays/utils/ply/rply.cpp, compiled into pyluxcore by src/luxrays/CMakeLists.txt. Strings in the extension: Linux: \"ply_open\", \"RPly\"; Windows: \"RPly\"",
+   "text": "luxcore-rply-1.01-LICENSE.txt",
+   "sha256": "559f91a39810870d15a4623557f782d40f817a70657fa17a34a18b82ef15236b",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/src/luxrays/utils/ply/LICENSE, commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "Hosek-Wilkie sky model",
+   "version": "1.4a",
+   "licence": "BSD-3-Clause",
+   "url": "https://cgg.mff.cuni.cz/projects/SkylightModelling/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): include/slg/lights/data/ArHosekSkyModelData.h and src/slg/lights/sky2light.cpp, compiled into pyluxcore by src/slg/CMakeLists.txt",
+   "text": "luxcore-hosek-wilkie-1.4a-notice.txt",
+   "sha256": "5d0ba697e919fb48392facaead72ff933f1a0e8abf3b76464b508844eb3baa0a",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/include/slg/lights/data/ArHosekSkyModelData.h (lines 1-29), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "Sobol direction numbers (S. Joe and F. Y. Kuo)",
+   "version": "2008",
+   "licence": "BSD-3-Clause",
+   "url": "https://web.maths.unsw.edu.au/~fkuo/sobol/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): src/slg/samplers/soboldata.cpp, compiled into pyluxcore by src/slg/CMakeLists.txt. Strings in the extension: Linux: \"sobol\", \"Sobol\"; Windows: \"sobol\", \"Sobol\"",
+   "text": "luxcore-sobol-kuo-joe-notice.txt",
+   "sha256": "c9fbd6d727c3d9b5476a3802823d88c8218a76cdadb7c76da9fe96d44a832d7b",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/src/slg/samplers/soboldata.cpp (lines 42-70), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "CUDA vector math functions (NVIDIA)",
+   "version": "2019",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/NVIDIA/cuda-samples",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): include/luxrays/devices/cudadevice_math.cl (kernel source text), compiled into pyluxcore by the kernel sources built into luxrays",
+   "text": "luxcore-cudadevice-math-notice.txt",
+   "sha256": "430b2334c7c104b0adb9bca53eec87d1d884e39786eceb0df0c02e38e1a83647",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/include/luxrays/devices/cudadevice_math.cl (lines 3-28), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "Blender Foundation code (HSV colour functions)",
+   "version": "2011-2013",
+   "licence": "Apache-2.0",
+   "url": "https://www.blender.org/",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): src/slg/textures/hsv.cpp and include/slg/textures/texture_hsv_funcs.cl, compiled into pyluxcore by src/slg/CMakeLists.txt",
+   "text": "luxcore-blender-hsv-notice.txt",
+   "sha256": "ba44d2b26c134bbb97077aeee256e36a3db23f2aee7ccbe4022e44acb1a254a3",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/src/slg/textures/hsv.cpp (lines 84-97), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "Camera response functions (Columbia University, CAVE)",
+   "version": "2003-2011",
+   "licence": "Apache-2.0",
+   "url": "https://www.cs.columbia.edu/CAVE/software/softlib/dorf.php",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): include/slg/film/imagepipeline/plugins/cameraresponsefunctions.h, compiled into pyluxcore by src/slg/CMakeLists.txt",
+   "note": "Data distributed with permission courtesy of Shree K. Nayar.",
+   "text": "luxcore-camera-response-notice.txt",
+   "sha256": "147ec57e36addc428078b007adffcc583b5ddb930da1f76d1034b9364625038c",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/include/slg/film/imagepipeline/plugins/cameraresponsefunctions.h (lines 1-25), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  },
+  {
+   "project": "Lamp spectral data (I. N. Galidakis)",
+   "version": "1998-2009",
+   "licence": "CC-BY-3.0",
+   "url": "http://ioannis.virtualcomposer2000.com/spectroscope/amici.html",
+   "platforms": [
+    "linux-x86_64",
+    "windows-x64"
+   ],
+   "evidence": "LuxCore wheels-v2.10.1 (commit 54ee101247f51b12e666bcdb333e39138d78a41c): include/slg/lights/data/lampspect.h, compiled into pyluxcore by src/slg/CMakeLists.txt",
+   "text": "luxcore-lampspect-notice.txt",
+   "sha256": "fc927db7b8ab3f6eab53051ad316bbba6f5a73c3e5c63e9d86de183bde412382",
+   "source": "https://github.com/LuxCoreRender/LuxCore/blob/wheels-v2.10.1/include/slg/lights/data/lampspect.h (lines 1-15), commit 54ee101247f51b12e666bcdb333e39138d78a41c"
+  }
+ ],
+ "nvrtc": {
+  "licence": "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt",
+  "terms": "nvrtc-terms.txt",
+  "termsSha256": "547a1695803c9343c76e88c40647a7693498262ff38d201a0e79d863245ce2f8"
+ }
+}

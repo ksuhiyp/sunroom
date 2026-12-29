@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The driver record (sunroom_render.driver_record, P3-5 §5.7, AC-04-3, BL-234)."""
 import json
 from pathlib import Path

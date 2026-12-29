@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The gate page's roll-up (BL-005, AC-24-1; Phase 2 Plan 8, spec 2026-12-03 §6.3, §6.4, §6.6, §6.9).
 
 Pure functions over the tools' JSON: the accepted-marks ledger (`config/gate-accepted.json`) and each mark's status,

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 Task 11 driver (adapted from docs/audit/lamps-lit/stop-glass/driver.py): copies a case's package from a comparison or
 calibration run into the seeds folder once, renders each variant on the Windows GPU with the installed renderer (0.7.0) and
 `worker.py`, one job at a time under flock (`FOLDER/gpu.lock`), and moves the outputs into <folder>/<case>/<variant>[-s<seed>]/.
@@ -26,7 +27,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PYTHON = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/renderer/python/python.exe")
+PYTHON = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/renderer/python/python.exe")
 MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr", "measure.npz")
 
 

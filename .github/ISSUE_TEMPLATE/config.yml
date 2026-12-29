@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Send a report privately
+    url: https://github.com/ksuhiyp/sunroom/blob/main/README.md#help
+    about: Email your support file to suhaybapps@gmail.com. Only you and the author see it.

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The light-group report (BL-115, Plan 9 Task 5): how much of each kind of light reaches the floor under the furniture, as
 against the open floor nearby. Synthetic arrays; the Windows renders are `light_groups.py render`'s."""
 import hashlib

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Per glow primitive: material, kt, IOR, area, orientation of normals relative to the light, and the archglass
 shadow transmission factor (light-weighted from the source centre), plus the planned radiance."""
 import json, math, sys

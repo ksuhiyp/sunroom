@@ -8,7 +8,7 @@
   "python": "3.13.17",
   "platform": "win32"
  },
- "package": "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\plan7-spike-20261129-005225\\pendant\\gpu\\scene.sh3d_render.json",
+ "package": "%LOCALAPPDATA%\\Sunroom\\compare\\plan7-spike-20261129-005225\\pendant\\gpu\\scene.sh3d_render.json",
  "spp_override": null,
  "done": {
   "type": "done",

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/bounce_estimate.py (BL-115): the independent estimate of the floor's irradiance under the test room's table and in
 the open, without LuxCore. The analytic form factor agrees with the closed form; the path tracer at depth 1 agrees with the
 analytic value; it is seed-stable; and with no table, two probes mirrored about the cove read the same."""

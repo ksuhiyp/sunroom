@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-REPO = Path("/home/suhayb/repos/sh3d")
+REPO = Path("~/repos/sh3d")
 sys.path.insert(0, str(REPO / "render-core"))
 from sunroom_render.glb import read_glb  # noqa: E402
 

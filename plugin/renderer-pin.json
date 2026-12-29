@@ -1,28 +1,28 @@
 {
   "pin": 1,
-  "renderer": "0.15.0",
+  "renderer": "0.15.1",
   "minDriver": {
     "windows": "570.65",
     "linux": "570.26"
   },
-  "release": "https://github.com/ksuhiyp/sunroom/releases/tag/v0.8.0",
+  "release": "https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0",
   "zips": {
     "windows-x64": {
-      "file": "sunroom-renderer-0.15.0-windows-x64.zip",
-      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.8.0/sunroom-renderer-0.15.0-windows-x64.zip",
-      "size": 167390485,
-      "sha256": "485a0b5d13bae963b9c24b11a09e7fe93d693ff18fc54255a1e423a3068ddec8",
-      "unpackedSize": 359532907,
-      "files": 1314,
+      "file": "sunroom-renderer-0.15.1-windows-x64.zip",
+      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.9.0/sunroom-renderer-0.15.1-windows-x64.zip",
+      "size": 167512486,
+      "sha256": "89d97f6647bfaad12e0a5cb66302d8f8b09496b592c01f06c6a1211c25e8fd04",
+      "unpackedSize": 360081927,
+      "files": 1316,
       "executables": []
     },
     "linux-x86_64": {
-      "file": "sunroom-renderer-0.15.0-linux-x86_64.zip",
-      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.8.0/sunroom-renderer-0.15.0-linux-x86_64.zip",
-      "size": 231269188,
-      "sha256": "ab22c229653882b0afee708f191c750da187612c459b383c0139072d76cb9b9b",
-      "unpackedSize": 561444304,
-      "files": 3945,
+      "file": "sunroom-renderer-0.15.1-linux-x86_64.zip",
+      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.9.0/sunroom-renderer-0.15.1-linux-x86_64.zip",
+      "size": 230509129,
+      "sha256": "2fa5ffe87ac9439f107981b6d41092ceadd10b93b2fe39b828ea291505719998",
+      "unpackedSize": 559726227,
+      "files": 3946,
       "executables": [
         "renderer/python/bin/python3",
         "renderer/sunroom-render"

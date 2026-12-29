@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """A GPU job and `prewarm` write the driver record (sunroom_render.driver_record) where SUNROOM_KERNEL_CACHE says: every
 test gets a folder of its own, so no test writes into the user's. It changes nothing else on Linux (kernel_cache)."""
 import pytest

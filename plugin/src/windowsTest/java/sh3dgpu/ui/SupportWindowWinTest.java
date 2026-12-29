@@ -475,7 +475,7 @@ class SupportWindowWinTest {
                              String userHome, Supplier<Map<String, String>> aboutNow) throws Exception {
     Map<String, String> about = new LinkedHashMap<String, String>();
     about.put("plugin", "wintest");
-    SupportFile.Inputs inputs = new SupportFile.Inputs(fixture.logs, fixture.jobs, userHome, about, nvidiaSmi);
+    SupportFile.Inputs inputs = new SupportFile.Inputs(fixture.logs, fixture.jobs, userHome, null, about, nvidiaSmi);
     return onEdt(() -> {
       SupportWindow opened = new SupportWindow(null, LABELS, inputs, aboutNow, chooser);
       opened.setVisible(true);

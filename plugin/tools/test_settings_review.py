@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The settings review's `init` and `run` (BL-135; Phase 2 Plan 9 part 3, spec 2026-12-06 §5.2): the exported case folders
 copied into a review folder, then the baseline, a seed run and one comparison run per fitted family of the ledger. A
 fake runner stands in for compare.py: it records its argument list and writes the run folders a render would, so no

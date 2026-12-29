@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 design recon: renders one package on the installed renderer with each light family in its own LuxCore light
 group, a RADIANCE_GROUP film output per group, and per group a denoised image (an extra OIDN image pipeline that shows
 that group only). Runs in the installed renderer's own Python, as render-core/tools/clean_check.py's worker does, and

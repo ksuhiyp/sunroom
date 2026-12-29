@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """A local comparison home frozen at its current version (BL-006; Phase 2 Plan 8, spec 2026-12-03 §6.5).
 
     render-core/.venv/bin/python plugin/tools/freeze_home.py freeze SOURCE --id ID [--local golden/local-scenes.json]

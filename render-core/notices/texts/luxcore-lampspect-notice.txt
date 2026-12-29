@@ -1,0 +1,15 @@
+/***************************************************************************
+ *   Spectral data Copyright (c) 1998-2009 by I.N. Galidakis               *
+ *                                                                         *
+ *   Extracted from page:                                                  *
+ *   <http://ioannis.virtualcomposer2000.com/spectroscope/amici.html>      *
+ *                                                                         *
+ *   This data is distributed in the hope that it will be useful,          *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   CCL 3.0 Creative Commons License 3.0 for more details.                *
+ *                                                                         *
+ *   You should have received a copy of the CCL 3.0                        *
+ *   along with this program.  If not, see:                                *
+ *   <http://creativecommons.org/licenses/by/3.0/>.                        *
+ ***************************************************************************/  

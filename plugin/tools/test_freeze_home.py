@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """rent-A9 at its current version (BL-006; Phase 2 Plan 8, spec 2026-12-03 §6.5): a frozen copy of a local home,
 registered in golden/local-scenes.json with its new hash, and its role read from the case's exported package."""
 import hashlib

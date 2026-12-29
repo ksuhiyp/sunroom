@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The eye-verdict page writer (AC-41-2; Phase 2 Plan 9 spec §4.2): one whole picture at a time, boxed questions, plain
 words, answers kept in the browser. The run is test_look_pages' fixture (two cases, c2 without YafaRay) with a 64 x 32
 panorama added for the wrapped box."""
@@ -85,7 +86,7 @@ def build(tmp_path, bank=None, run=None, previous=None, seed=1205, **extra):
     run = run or make_run(tmp_path)
     out = run / "look"
     result = verdict_page.build_verdict_page(run, bank or make_bank(), TUNABLES, out, previous=previous, crops=CROPS,
-                                             seed=seed, windows=lambda path: "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\" + "\\".join(path.parts[-3:]),
+                                             seed=seed, windows=lambda path: "C:\\Users\\Alice\\AppData\\Local\\Sunroom\\" + "\\".join(path.parts[-3:]),
                                              **extra)
     return run, out, result
 
@@ -430,8 +431,8 @@ def test_AC_41_2_the_page_works_from_a_folder_with_spaces_and_non_ascii(tmp_path
         assert not re.match(r"([a-z]+:|/|[A-Za-z]:\\|\\\\)", link), link  # relative only, no server, no internet
         assert (out / unquote(link)).is_file(), link
     assert data["run"] == "run Ω 1" and "run Ω 1" in text
-    assert data["downloads"] == "C:\\Users\\Suhayb\\Downloads"  # the Windows user whose folder holds the page
-    wsl = verdict_page.downloads_folder("\\\\wsl.localhost\\Arch\\home\\x\\run\\look\\verdicts.html")
+    assert data["downloads"] == "C:\\Users\\Alice\\Downloads"  # the Windows user whose folder holds the page
+    wsl = verdict_page.downloads_folder("\\\\wsl.localhost\\Distro\\home\\x\\run\\look\\verdicts.html")
     assert wsl == "your Downloads folder (%USERPROFILE%\\Downloads)"
     assert result["page"].endswith("verdicts.html") and result["page"].startswith("C:\\")
 

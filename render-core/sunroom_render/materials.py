@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Maps a glTF material to LuxCore material properties (docs/scene-contract.md section 5, Phase 1 rules).
 
 Pure: returns a flat dict of LuxCore property names to plain values, `scene.textures.*` included. The

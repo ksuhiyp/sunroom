@@ -14,21 +14,21 @@
 
 **Tech Stack:** Python 3.13, pyluxcore 2.10.1, NumPy and Pillow, pytest (`render-core`, `plugin/tools`). The Windows comparison runs through `plugin/tools/windows_test.sh` (SH3D 7.6.1's `javaw.exe`) and the installed renderer, as `CLAUDE.md`'s Commands table says.
 
-**Spec:** `docs/superpowers/specs/2026-11-25-phase2-plan5-sampling-noise-design.md` (approved by Suhayb 25 Nov 2026, commit 9060fad). It is binding, in particular §2 goals, §4 anti-goals and §6 decisions. Its evidence is in `%LOCALAPPDATA%\Sunroom\compare\plan5-trial-20261125-212843\` (WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan5-trial-20261125-212843/`): `results.md`, `scripts\`, `crops\`, `notes\luxcore-research.md`, `notes\diagnosis-*`. Binding where the spec is silent: `CLAUDE.md` (hard rules, requirement IDs, Commands), `docs/scene-contract.md` §8, §9, §13, `docs/look-rules.md`, and Plan 4's plan (`docs/superpowers/plans/2026-11-24-phase2-plan4-lamps-white.md`) for how runs and verdicts are done.
+**Spec:** `docs/superpowers/specs/2026-11-25-phase2-plan5-sampling-noise-design.md` (approved by Suhayb 25 Nov 2026, commit 9060fad). It is binding, in particular §2 goals, §4 anti-goals and §6 decisions. Its evidence is in `%LOCALAPPDATA%\Sunroom\compare\plan5-trial-20261125-212843\` (WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan5-trial-20261125-212843/`): `results.md`, `scripts\`, `crops\`, `notes\luxcore-research.md`, `notes\diagnosis-*`. Binding where the spec is silent: `CLAUDE.md` (hard rules, requirement IDs, Commands), `docs/scene-contract.md` §8, §9, §13, `docs/look-rules.md`, and Plan 4's plan (`docs/superpowers/plans/2026-11-24-phase2-plan4-lamps-white.md`) for how runs and verdicts are done.
 
 ## Before you start (coordinator, once)
 
 **Worktree** (memory `sh3d-worktree-setup`). Check that the main checkout still has `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` and `plugin/tools/gltf-validator/node_modules/` (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 W=.claude/worktrees/phase2-plan5-sampling-noise
 git worktree add -b phase2-plan5-sampling-noise $W main
-ln -s /home/suhayb/repos/sh3d/vendor $W/vendor
-ln -s /home/suhayb/repos/sh3d/.venv $W/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes $W/golden/scenes
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/vendor $W/vendor
+ln -s ~/repos/sh3d/.venv $W/.venv
+ln -s ~/repos/sh3d/golden/scenes $W/golden/scenes
+ln -s ~/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
 cd $W
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -45,7 +45,7 @@ render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py p
 
 **Paths**
 - `<scratch>`: the coordinator's session scratchpad; reports and long outputs go there.
-- `PREV`, Plan 4's comparison run (renderer 0.5.0, 14 cases): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261125-024031`, WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-024031`. Read only.
+- `PREV`, Plan 4's comparison run (renderer 0.5.0, 14 cases): `%LOCALAPPDATA%\Sunroom\compare\20261125-024031`, WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-024031`. Read only.
 - `PREV_CALIB`, Plan 4's calibration run: `...\compare\20261125-023213-calibration`. Read only.
 - `TRIAL`: the brainstorm's trial folder above. Read only.
 

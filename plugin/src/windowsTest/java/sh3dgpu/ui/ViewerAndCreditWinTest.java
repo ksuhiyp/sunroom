@@ -16,16 +16,19 @@ import static sh3dgpu.WinTestKit.waitUntil;
 
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.AspectRatio;
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.swing.SwingViewFactory;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Cursor;
 import java.awt.EventQueue;
 import java.awt.Rectangle;
 import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -63,10 +66,11 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
- * "Open in viewer" in GPU Photo (BL-154) in SH3D's own Java on the Windows desktop: the real {@link GpuPhotoDialog}
- * and {@link GpuPhotoController} with a scripted renderer that only writes the images it is told to (nothing is
- * rendered) and an opener that records what it is given, so no viewer is started. The job folders are under
- * {@code sunroom.out}.
+ * "Open in viewer" in GPU Photo (BL-154) and the LuxCoreRender credit in both render windows (BL-263) in SH3D's own
+ * Java on the Windows desktop: the real {@link GpuPhotoDialog} and {@link GpuPhotoController} with a scripted renderer
+ * that only writes the images it is told to (nothing is rendered), the real {@link PointsOfViewDialog} with no
+ * controller, and an opener that records what it is given, so no viewer or browser is started. The job folders are
+ * under {@code sunroom.out}.
  */
 class ViewerAndCreditWinTest {
   private static final String GPU = "NVIDIA GeForce RTX 3070 Ti";
@@ -75,6 +79,7 @@ class ViewerAndCreditWinTest {
   private final Scripted renderer = new Scripted();
   private final Recording opener = new Recording();
   private GpuPhotoDialog dialog;
+  private PointsOfViewDialog batch;
 
   @AfterEach
   void closeTheDialog() throws Exception {
@@ -82,6 +87,12 @@ class ViewerAndCreditWinTest {
     if (dialog != null) {
       onEdt(() -> {
         dialog.close();
+        return null;
+      });
+    }
+    if (batch != null) {
+      onEdt(() -> {
+        batch.close();
         return null;
       });
     }
@@ -161,8 +172,7 @@ class ViewerAndCreditWinTest {
         dismissMessage());
     assertImageButtons("after a failed open", true);
     assertTrue(onEdt(() -> dialog.brightnessSlider().isEnabled()), "Brightness is on again");
-    Path log = Paths.get(System.getProperty("sunroom.settings"), "plugin.log");
-    String logged = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    String logged = pluginLog();
     assertTrue(logged.contains("GPU Photo could not open the image"), logged);
     assertTrue(logged.contains("no program for .png"), logged);
   }
@@ -172,6 +182,7 @@ class ViewerAndCreditWinTest {
     rendered();
     opener.release.countDown();
     opener.unsupported = true;
+    int before = pluginLog().length();
 
     onEdt(() -> {
       dialog.openButton().doClick();
@@ -180,6 +191,9 @@ class ViewerAndCreditWinTest {
 
     assertEquals(LABELS.getString("GPU_PHOTO.openUnsupported"), dismissMessage());
     assertImageButtons("afterwards", true);
+    String logged = pluginLog().substring(before);
+    assertTrue(logged.contains("GPU Photo could not open the image"), logged);
+    assertTrue(logged.contains("no desktop"), logged);
   }
 
   @Test
@@ -188,6 +202,7 @@ class ViewerAndCreditWinTest {
     opener.release.countDown();
     WinTestKit.deleteQuietly(job);
     assertFalse(Files.exists(job), "the folder is gone");
+    int before = pluginLog().length();
 
     onEdt(() -> {
       dialog.openButton().doClick();
@@ -199,6 +214,8 @@ class ViewerAndCreditWinTest {
     assertTrue(said.startsWith(start), said);
     assertTrue(opener.opened.isEmpty(), "the opener is not called");
     assertImageButtons("afterwards", true);
+    String logged = pluginLog().substring(before);
+    assertTrue(logged.contains("GPU Photo could not open the image"), logged);
   }
 
   @Test
@@ -222,7 +239,114 @@ class ViewerAndCreditWinTest {
     });
   }
 
+  @Test
+  void bothWindowsShowTheCreditBeforeAnyRendererStarts() throws Exception {
+    buildBoth();
+    onEdt(() -> {
+      assertCredit(dialog, dialog.creditLink(), dialog.closeButton());
+      assertCredit(batch, batch.creditLink(), batch.closeButton());
+      return null;
+    });
+    assertTrue(renderer.request == null, "no job was sent");
+    assertTrue(opener.browsed.isEmpty(), "nothing is browsed without a click");
+  }
+
+  @Test
+  void aClickOpensLuxCoresSite() throws Exception {
+    buildBoth();
+    assertEquals(URI.create("https://luxcorerender.org"), CreditLink.LUXCORE);
+
+    onEdt(() -> {
+      dialog.creditLink().doClick();
+      return null;
+    });
+    waitUntil("GPU Photo's link browses", LIMIT_S, () -> opener.browsed.size() == 1);
+    assertEquals(Collections.singletonList(CreditLink.LUXCORE), opener.browsed);
+    assertFalse(opener.browsedOnEventThread, "off the event thread");
+
+    opener.browsed.clear();
+    onEdt(() -> {
+      batch.creditLink().doClick();
+      return null;
+    });
+    waitUntil("the points-of-view window's link browses", LIMIT_S, () -> opener.browsed.size() == 1);
+    assertEquals(Collections.singletonList(CreditLink.LUXCORE), opener.browsed);
+  }
+
+  @Test
+  void withNoBrowserTheAddressIsInTheTooltip() throws Exception {
+    buildBoth();
+    opener.noBrowser = true;
+    String address = CreditLink.LUXCORE.toString();
+    for (CreditLink link : new CreditLink[] {dialog.creditLink(), batch.creditLink()}) {
+      assertEquals(address, onEdt(link::getToolTipText), "before");
+      int before = pluginLog().length();
+      onEdt(() -> {
+        link.doClick();   // the opener throws
+        return null;
+      });
+      waitUntil("a line in plugin.log", LIMIT_S, () -> pluginLog().substring(before).contains(address));
+      String logged = pluginLog().substring(before);
+      assertTrue(logged.contains("nothing is browsed here"), logged);
+      assertEquals(1, logged.trim().split("\\R").length, "one line: " + logged);
+      assertEquals(address, onEdt(link::getToolTipText), "after");
+    }
+    for (Window window : Window.getWindows()) {
+      assertFalse(window instanceof JDialog && window.isShowing() && window != dialog && window != batch,
+          "no message box");
+    }
+  }
+
   // ---- the dialog ----
+
+  /** Both windows shown with no controller, so no renderer is asked anything; their openers record. */
+  private void buildBoth() throws Exception {
+    opener.noBrowser = false;
+    Home home = smallHome("Villa");
+    HomeController controller = onEdt(() -> {
+      Camera view = home.getCamera().clone();
+      view.setName("Kitchen");
+      home.setStoredCameras(Collections.singletonList(view));
+      HomeController built = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
+      built.getView();
+      return built;
+    });
+    onEdt(() -> {
+      dialog = new GpuPhotoDialog(null, home, controller, CONFIG, LABELS);
+      dialog.setOpener(opener);
+      dialog.setVisible(true);
+      batch = new PointsOfViewDialog(null, home, controller, CONFIG, LABELS, QualityMemory.inMemory());
+      batch.setOpener(opener);
+      batch.setVisible(true);
+      return null;
+    });
+  }
+
+  /** The credit: its text, showing inside the window, on its own row below the buttons, at the line's end. */
+  private static void assertCredit(JDialog window, CreditLink link, JButton close) {
+    assertEquals("Rendered with LuxCoreRender", link.getText());
+    assertTrue(link.isShowing(), "showing");
+    assertTrue(link.isEnabled() && link.isFocusable(), "the keyboard reaches it");
+    assertFalse(link.isBorderPainted(), "no border");
+    assertEquals(Cursor.HAND_CURSOR, link.getCursor().getType());
+    Container content = window.getContentPane();
+    Rectangle inside = new Rectangle(content.getSize());
+    Rectangle bounds = SwingUtilities.convertRectangle(link.getParent(), link.getBounds(), content);
+    Rectangle closeBounds = SwingUtilities.convertRectangle(close.getParent(), close.getBounds(), content);
+    assertTrue(inside.contains(bounds), bounds + " in " + inside);
+    assertTrue(link.getWidth() >= link.getPreferredSize().width, "not squeezed");
+    assertTrue(bounds.y >= closeBounds.y + closeBounds.height, bounds + " below " + closeBounds);
+    assertEquals(closeBounds.x + closeBounds.width, bounds.x + bounds.width, "at the line's end");
+  }
+
+  private static String pluginLog() {
+    Path log = Paths.get(System.getProperty("sunroom.settings"), "plugin.log");
+    try {
+      return Files.exists(log) ? new String(Files.readAllBytes(log), StandardCharsets.UTF_8) : "";
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 
   private void open() throws Exception {
     Home home = smallHome("Villa");
@@ -306,6 +430,9 @@ class ViewerAndCreditWinTest {
     final CountDownLatch release = new CountDownLatch(1);
     volatile IOException failure;
     volatile boolean unsupported;
+    final List<URI> browsed = new CopyOnWriteArrayList<URI>();
+    volatile boolean noBrowser = true;
+    volatile boolean browsedOnEventThread;
 
     @Override
     public void open(Path file) throws IOException {
@@ -325,7 +452,11 @@ class ViewerAndCreditWinTest {
 
     @Override
     public void browse(URI address) {
-      throw new UnsupportedOperationException("nothing is browsed here");
+      browsedOnEventThread |= EventQueue.isDispatchThread();
+      if (noBrowser) {
+        throw new UnsupportedOperationException("nothing is browsed here");
+      }
+      browsed.add(address);
     }
   }
 

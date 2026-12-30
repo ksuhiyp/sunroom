@@ -2354,6 +2354,27 @@ Each quotation in the README was matched byte for byte at its source, the typo "
   Space Mushrooms, and "the only thing GPU Photo fetches" (a home with textures at web addresses would have them read
   too).
 
+### The release (30 Dec 2026)
+
+Each step on Suhayb's OK. He compared the donation address with his wallet ("Matches my wallet") and read the README
+preview and the pictures of both windows ("Reads right") before the merge.
+
+- **Merge:** `p3-7-launch-polish` into main with `--no-ff` as `e3bdb5b`, whose tree is the branch tip `e65289a`'s (the
+  `.sh3p`'s `Sunroom-Commit`); tag `v0.9.1` on it (lightweight, as `v0.9.0`); records commit `4f0b34d`. The worktree and
+  the branch removed.
+- **Release check:** `release_check.py --assets ~/backups/sunroom-release/v0.9.1 --tag v0.9.1` exit 0, all 11 checks.
+  The folder holds `Sunroom-0.9.1.sh3p` (492,874 bytes, SHA-256 `f2d41ce8…`) and the two renderer zips and manifest
+  copied from `v0.9.0/`, byte for byte (SHA-256 compared).
+- **Pushed** main (`e4d113e..4f0b34d`) and the tag `v0.9.1`.
+- **Published:** `publish_release.py publish --tag v0.9.1` created the pre-release and uploaded the `.sh3p`, both zips,
+  the manifest and `SHA256SUMS`, then downloaded each back signed out: sizes and SHA-256 matching. `supersede --tag
+  v0.9.0 --by v0.9.1` added "Superseded by Sunroom 0.9.1: use that version instead." to v0.9.0's notes.
+- **Real download test (BL-243) on 0.9.1:** the plugin's own download code fetched the pinned zips from their v0.9.1
+  addresses. Windows, `RealDownloadNetTest` in SH3D 7.6.1's Java 11.0.18: 167,512,486 bytes in 197 s; Linux,
+  `linux_test.sh --real-download` in the 7.5 bundle's Java 1.8.0_202: 230,509,129 bytes in 203 s, the user's folders
+  unchanged. Both exit 0, size and SHA-256 as pinned.
+- **Next:** Suhayb's checklist (P3-7), below; then the gate.
+
 ## Suhayb's checklist (P3-7)
 
 **Run these after v0.9.1 is published.** Claude says when. They replace P3-6's checklist. Close games and other programs

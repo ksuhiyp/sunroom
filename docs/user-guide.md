@@ -1,13 +1,19 @@
 # GPU Photo user guide
 
-GPU Photo makes photos of your Sweet Home 3D home on your NVIDIA graphics card. This guide is for plugin 0.9.0.
+GPU Photo makes photos of your Sweet Home 3D home on your NVIDIA graphics card. This guide is for plugin 0.9.1.
 For what you need, see the [README](../README.md#what-you-need).
+
+## Get Sweet Home 3D
+
+GPU Photo is a plugin for Sweet Home 3D 7.4 or later. If you do not have it, download it for Windows or Linux from
+Sweet Home 3D's official [download page](https://www.sweethome3d.com/download/) and install it. Then start it once
+before you install the plugin.
 
 ## Install the plugin
 
-1. Download `Sunroom-0.9.0.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0).
+1. Download `Sunroom-0.9.1.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.1).
 2. Open the file with Sweet Home 3D. On Windows, double-click it. In the Linux bundle, run
-   `./SweetHome3D /path/to/Sunroom-0.9.0.sh3p` from Sweet Home 3D's folder.
+   `./SweetHome3D /path/to/Sunroom-0.9.1.sh3p` from Sweet Home 3D's folder.
 3. Sweet Home 3D says that the plug-in was imported. Close it completely and start it again.
 4. Open a home. **GPU Photo…** is now in the **Tools** menu, and in the menu you get by right-clicking the 3D view.
 
@@ -73,6 +79,12 @@ back to 0.
 
 **Save…** saves the image as PNG or JPEG. Save the images you want to keep: GPU Photo's own working folders are
 temporary. A Spherical image is tagged as a 360° panorama.
+
+**Open in viewer** opens the image in your computer's image viewer without saving it first. It writes a copy of the
+image as shown, a PNG at full size, into GPU Photo's working folder for that render, under a new name each time you
+click. A Spherical image's copy keeps its 360° tags. The copy is temporary: it is deleted with that folder when GPU
+Photo clears its older working folders. Use **Save…** to keep an image. If no viewer can open the copy, a message
+says so: save the image with **Save…** and open the file yourself.
 
 **Use SH3D photo…** opens Sweet Home 3D's own photo window.
 
@@ -167,7 +179,7 @@ The names of your homes and of other folders are not hidden. A scene or an image
 
 Close Sweet Home 3D, then delete:
 
-1. The plugin file `Sunroom-0.9.0.sh3p` from the plugins folder:
+1. The plugin file `Sunroom-0.9.1.sh3p` from the plugins folder:
    `%APPDATA%\eTeks\Sweet Home 3D\plugins` on Windows, `~/.eteks/sweethome3d/plugins` on Linux.
 2. Sunroom's folder, which holds the renderer, its settings, logs and working files:
    `%LOCALAPPDATA%\Sunroom` on Windows, `~/.local/share/Sunroom` on Linux.

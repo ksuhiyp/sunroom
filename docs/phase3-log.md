@@ -2597,5 +2597,6 @@ Verdict, "Is there a second copy?":
 - **4.1** (30 Dec 2026): pass. Suhayb read the public page signed out (the README's badges, gallery, "Why this exists",
   "Support the project", the licence line, the release and the Security tab's "Report a vulnerability"); the Tiny flat
   picture stays in the gallery.
-- **Part 3 and item 4.2:** pending: the Linux machine without an NVIDIA card (R5, R9) and the second copy of the source
-  archive.
+- **4.2** (30 Dec 2026): not yet. Suhayb put the second copy of the source archive off for later; it is BL-266 (P3)
+  in the backlog. It is no gate criterion.
+- **Part 3:** pending: the Linux machine without an NVIDIA card (R5, R9).

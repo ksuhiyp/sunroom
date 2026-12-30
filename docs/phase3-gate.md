@@ -5,8 +5,9 @@ dropped). Criteria: the Phase 3 design §5 (`docs/superpowers/specs/2026-12-17-p
 feeds them: `docs/superpowers/specs/2026-12-28-phase3-plan6-release-design.md` §5.7 to §5.9. Written 29 Dec 2026,
 before the merge, the publishing and Suhayb's checklist; filled in on 30 Dec 2026 after the release steps (v0.9.0 up
 as a pre-release on 29 Dec) and parts 1 and 2 of the checklist. Rows still marked **pending** wait for part 3
-and item 4.2 of P3-7's checklist (P3-6's part 3 and a short item, set aside by Suhayb on 30 Dec); 0.9.1's release
-check, publishing, real download test and the checklist's parts 1 and 2 and item 4.1 passed on 30 Dec. P3-7 (0.9.1, Suhayb, 29 Dec) comes before the gate, and
+of P3-7's checklist (P3-6's part 3, set aside by Suhayb on 30 Dec); 0.9.1's release check, publishing, real
+download test and the checklist's parts 1 and 2 and item 4.1 passed on 30 Dec. Item 4.2, the second copy of the
+source archive, is put off (BL-266) and is no criterion. P3-7 (0.9.1, Suhayb, 29 Dec) comes before the gate, and
 the gate's go announces 0.9.1. The evidence below is 0.9.0's unless it says otherwise; 0.9.1's merge (`e3bdb5b`, tag `v0.9.1`), release
 check, publishing and real download test passed on 30 Dec 2026, and so did parts 1 and 2 and item 4.1 of Suhayb's
 checklist (P3-7).

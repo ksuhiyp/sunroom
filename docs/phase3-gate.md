@@ -4,8 +4,9 @@ Suhayb judges this gate: his go is to **announce** (the SourceForge ticket poste
 dropped). Criteria: the Phase 3 design §5 (`docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`); how P3-6
 feeds them: `docs/superpowers/specs/2026-12-28-phase3-plan6-release-design.md` §5.7 to §5.9. Written 29 Dec 2026,
 before the merge, the publishing and Suhayb's checklist; filled in on 30 Dec 2026 after the release steps (v0.9.0 up
-as a pre-release on 29 Dec) and parts 1 and 2 of the checklist. Rows still marked **pending** wait for the checklist's
-part 3 and its two short items, which Suhayb set aside on 30 Dec. P3-7 (0.9.1, Suhayb, 29 Dec) comes before the gate, and
+as a pre-release on 29 Dec) and parts 1 and 2 of the checklist. Rows still marked **pending** wait for 0.9.1's release
+steps (the release check, the real download test, P3-7's checklist) and for P3-6's part 3 and two short items (set aside
+by Suhayb on 30 Dec; now part 3 and items 4.1 and 4.2 of P3-7's checklist). P3-7 (0.9.1, Suhayb, 29 Dec) comes before the gate, and
 the gate's go announces 0.9.1. The evidence below is 0.9.0's unless it says otherwise; 0.9.1's merge, tag, publishing,
 real download test and Suhayb's checklist (P3-7) come after the merge and have not run.
 Figures are in `docs/phase3-log.md` ("P3-6: release", "The release" and the checklist's "Results").

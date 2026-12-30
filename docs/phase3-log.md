@@ -2295,7 +2295,8 @@ test and the checklist below are still to come.
   version say 0.9.1.
 
 Commits: `564f8d3` (the copy and the opener), `72fbfaf` (the button), `2c6cae4` (the credit), `02b6f4d` (the gallery),
-`0e8251d`, `3deecbf`, `9865da3` (README and guide), `6691ed6` (0.9.1, the pin and the release texts).
+`0e8251d`, `3deecbf`, `9865da3` (README and guide), `6691ed6` (0.9.1, the pin and the release texts), `0c7334b` (Open in viewer's own
+failure text).
 
 ### Test figures
 

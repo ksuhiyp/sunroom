@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** draft, for Suhayb's approval.
+**Status:** approved by Suhayb on 30 Dec 2026 ("start p3-7"); executed subagent-driven on branch `p3-7-launch-polish`. Task 5 step 6 moves to Suhayb's checklist (P3-7) (coordinator ruling, GPU runs and the viewer are his to see).
 
 **Goal:** Publish v0.9.1 with Open in viewer, the LuxCoreRender credit and a README fit for the announcement.
 

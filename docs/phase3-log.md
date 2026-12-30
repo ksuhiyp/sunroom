@@ -2267,3 +2267,293 @@ Verdict, "Is the public page as you want it?":
   account's folder written `~` in `about.txt`. Step 2.7, deleting the account, was still to do when this was written.
 - **Part 3 and the two short items:** set aside by Suhayb on 30 Dec 2026, pending: the Linux machine without an NVIDIA
   card (R5, R9), the second copy of the source archive, and his look at the public page signed out (R8).
+
+## P3-7: ready to announce
+
+30 Dec 2026, on the branch `p3-7-launch-polish` from main `e4d113e`. Design:
+`docs/superpowers/specs/2026-12-29-phase3-plan7-launch-polish-design.md` (approved 29 Dec). Suhayb approved the plan on
+30 Dec. v0.9.0 is public and not announced: 0.9.1 comes first. The merge, the publishing of v0.9.1, the real download
+test and the checklist below are still to come.
+
+### What was built
+
+- **Open in viewer** (BL-154), a button beside **Save…** in GPU Photo. Each click writes the image as shown, a PNG at
+  full size (a Spherical image with its 360° tags), as `view N - <home>.png` in the render's job folder, N being the
+  first free number, and opens it with the system's viewer. Save…, Open in viewer and the Brightness row are off
+  meanwhile (`ViewCopy`, `SystemOpener`).
+- **The credit** (BL-263): "Rendered with LuxCoreRender", a link to <https://luxcorerender.org>, on a row of its own in
+  GPU Photo and in GPU photos at points of view (`CreditLink`). The tooltip is the address; a browser that cannot be
+  started adds one line to `plugin.log`. Tools get HTTP 403 and a Cloudflare check from the address, so its page has
+  not been seen.
+- **README** (BL-263): badges, one large render, features with one measured time, a gallery, why this exists, credits,
+  a donation address. Seven JPEGs in `docs/images/` (803,131 bytes), from the 15 Dec gate run, with their own
+  `REUSE.toml` entry and `LICENSES/LicenseRef-Golden-Renders.txt`.
+- **User guide:** "Get Sweet Home 3D" first, "Open in viewer", a "Lamps" paragraph and a sentence on what GPU Photo
+  fetches from the internet.
+- **Plugin 0.9.1.** The renderer is unchanged: the same 0.15.1 zips, the pin's three addresses moved to v0.9.1, sizes
+  and hashes as they were. `docs/release/v0.9.1.md` is new; the SourceForge ticket text and the gate check's plugin
+  version say 0.9.1.
+
+Commits: `564f8d3` (the copy and the opener), `72fbfaf` (the button), `2c6cae4` (the credit), `02b6f4d` (the gallery),
+`0e8251d`, `3deecbf`, `9865da3` (README and guide), `6691ed6` (0.9.1, the pin and the release texts).
+
+### Test figures
+
+No GPU work on this branch (the renderer's code is unchanged), so the GPU suite was not run.
+
+- **Plugin unit tests** (after the first commit): 990 tests, 0 failed, 1 skipped; `ViewCopyTest` 7 of them.
+- **Windows, scripted renderer** (after the credit): `ViewerAndCreditWinTest` 10 tests and `PointsOfViewDialogWinTest`
+  11, 0 failed.
+- **`GpuPhotoDialogWinTest`**, which needs the real GPU: to be run at the end of the branch.
+- **`plugin/tools` pytest**, GPU hidden, `-m "not gpu"` (after the version change): 858 passed.
+- **`./gradlew build`** (after the version change): successful. The `.sh3p` it built predates its commit, so the release
+  file is rebuilt from the final commit.
+- **`release_check.py`** (at `6691ed6`): exit 0, all seven repo checks. `--assets` and `--tag` have not run for 0.9.1.
+
+### The history: what was kept, changed and left out
+
+Each quotation in the README was matched byte for byte at its source, the typo "avalaible" included.
+
+- "LuxRender's runs included", from the design's line on the 2018 test, is left out for length; the source confirms it.
+- Dates are given as years. The design's "Dec 2023: asked again" was imprecise (the thread began in August 2023), and
+  the 2020 post's page and address give different days.
+- The 2018 article names no author, so it is "a 2018 test", not one "eTeks publishes".
+- The text is 173 words against the design's "about 150".
+
+### The coordinator's rulings
+
+- **R1, R1a:** commits name the model that wrote them in their trailer, not the model the plan's text names.
+- **R2:** the real look at a render and Windows' viewer (the plan's Task 5, step 6) moved to Suhayb's checklist: the
+  plugin's install is his step, the viewer's window can only be judged on his screen, and GPU runs have crashed this PC.
+- **R3, R3a:** P3-6, BL-243 and BL-245 were already done and are left as they are. P3-7's checkpoint on the roadmap and
+  backlog pages is made after the final review's fixes, as the branch's last commit before the merge question.
+- **R4:** subagents returned their reports as text.
+- **R5:** no subagent runs tests with the GPU visible; Windows tests here use the scripted renderer, one class at a time.
+- **R6:** `GpuPhotoDialogWinTest` renders for real, so it was not run per task: it runs once at the end of the branch,
+  with Suhayb told first.
+- **R7:** the README task was split in two: the images and their rights, then the texts.
+- **R8:** "Lamps that glow" stays in the README's features, as the design lists it; the guide got a paragraph, so that
+  every feature is in the guide.
+- **R9:** the README says "Day, dusk or night", as the design does.
+- **R10:** the records were split in two: this log and the decisions, then CLAUDE.md and the gate page.
+
+### Open for the final review
+
+- **A duplicate text key, found while writing this record:** `GPU_PHOTO.openFailed` is in the plugin's
+  `package.properties` twice (Open in viewer's message, and "GPU Photo could not open"). The later one wins, so a failed
+  Open in viewer would not suggest **Save…**, against the design and the guide. Read from the source, not run.
+- A long home name is in the copy's path twice (job folder and file name), which may pass Windows' 260 characters;
+  the coordinator recommends cutting the name in the copy at about 40.
+- Smaller test gaps: the long-name test has no time limit, the button row is checked only at its packed size, the
+  one-copy test counts opener calls, and some test helpers touch Swing off the event thread.
+- Wording: the history's length and its thin praise of SH3D, "lit as before" in the guide, the independence line without
+  Space Mushrooms, and "the only thing GPU Photo fetches" (a home with textures at web addresses would have them read
+  too).
+
+## Suhayb's checklist (P3-7)
+
+**Run these after v0.9.1 is published.** Claude says when. They replace P3-6's checklist. Close games and other programs
+that use the GPU. Claude asks each verdict as a multiple-choice question; a screenshot helps when something looks wrong.
+The commands are given for **CMD** (Start, type `cmd`, Enter) and **PowerShell** (Start, type `powershell`, Enter); use
+one.
+
+The release page is <https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.1>.
+
+Left out from P3-6's: the renderer's update and download on your own account and the version command. Your account has
+renderer 0.15.1 since 29 Dec, and 0.9.1 uses the same one.
+
+### Part 1: your own account (plugin 0.9.1)
+
+**1.1** Close every Sweet Home 3D window (**File → Exit**). Remove the old plugin files.
+
+CMD:
+
+```
+del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+```
+
+PowerShell:
+
+```
+Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+```
+
+**1.2** In your browser, open the release page and click `Sunroom-0.9.1.sh3p` to download it. Double-click the file in
+your Downloads folder. When Sweet Home 3D says the plug-in was imported, close it completely and start it again from
+the Start menu.
+
+**1.3** In the browser, download <https://www.sweethome3d.com/examples/SweetHome3DExample7.sh3d>, then in Sweet Home 3D
+open it with **File → Open…** from your Downloads folder. Choose **Tools → GPU Photo…**. It should name your graphics
+card and offer **Render**, with no **Install renderer…** button and no download.
+
+Verdict, "Did GPU Photo start without asking for the renderer?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.4** Before rendering, look below the buttons: "Rendered with LuxCoreRender" is there, at the right. **Save…** and
+**Open in viewer** are off.
+
+Verdict, "Is the credit there before a render, and does the link look right?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.5** Choose **Draft**, click **Render** and wait for the finished image. Click **Open in viewer**, to the right of
+**Save…**. Windows' image viewer (Photos, or the one you use for PNG files) should open with the same image.
+
+Verdict, "Did Open in viewer show the image?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.6** Leave the viewer open and click **Open in viewer** again. Then press Win+R, type `%LOCALAPPDATA%\Sunroom\jobs`,
+Enter, and open the newest folder whose name begins with `SweetHome3DExample7`. It should hold
+`view 1 - SweetHome3DExample7.png` and `view 2 - SweetHome3DExample7.png`, and no message should have appeared.
+
+Verdict, "Did the second click open a second copy?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**1.7** Click the text **Rendered with LuxCoreRender**. Your browser should open <https://luxcorerender.org>. The site
+may show a Cloudflare check first; wait for the page.
+
+Verdict, "Did the credit open LuxCoreRender's site?":
+- a) Pass
+- b) Fail
+- c) A note (write what you saw)
+
+**1.8** Close the GPU Photo window. With the same home, choose **Tools → GPU photos at points of view…**. "Rendered with
+LuxCoreRender" should be there before anything is rendered; a click opens the same site. Close the window without
+**Render…**.
+
+Verdict, "Is the credit right in the points-of-view window?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+### Part 2: a clean Windows account (R1), on 0.9.1
+
+P3-6's part passed on 0.9.0; this is the same check on the release that will be announced. Follow
+[the guide](user-guide.md) as written, and note anything it says that you do not see.
+
+**2.1** If the account `sunroomtest` from P3-6's checklist still exists, delete it first: **Settings → Accounts → Other
+users → sunroomtest → Remove → Delete account and data**. Then create it again (it needs admin rights): **Settings →
+Accounts → Other users → Add account → I don't have this person's sign-in information → Add a user without a Microsoft
+account**; name it `sunroomtest`. Or, in a CMD or PowerShell window **run as administrator** (the same line in both; it
+asks for a new password):
+
+```
+net user sunroomtest * /add
+```
+
+**2.2** Sign out, and sign in as `sunroomtest`. Start Sweet Home 3D once and close it.
+
+**2.3** In the browser, open the release page, download `Sunroom-0.9.1.sh3p` and double-click it, as the guide's
+"Install the plugin" says. Close Sweet Home 3D completely and start it again.
+
+Verdict, "Did the guide's install steps work as written?":
+- a) Pass
+- b) Fail
+- c) A note (write what differed)
+
+**2.4** Make a small home (a room, a piece of furniture), or download the example home of step 1.3 and open it. **Tools
+→ GPU Photo…** should check the graphics card and offer **Install renderer…** with the size line. Install it. It
+downloads about 168 MB from GitHub; the first preparation of the graphics card takes about 2 minutes. Wait for "The
+renderer is installed.", then **Close**.
+
+Verdict, "Did the renderer download and install without asking for administrator rights?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.5** Choose **Draft**, **Render**, then **Save…**, and then **Open in viewer**.
+
+Verdict, "Did you get an image, save it and open it in the viewer?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.6** Click **Support file…**. The window should name the Issues page and the address, say that an issue is public and
+what stays unhidden, and save the zip. Open `about.txt` in the zip: your account's folder reads `~`.
+
+Verdict, "Is the support window clear, and is the name hidden?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**2.7** Sign out, sign in as yourself, and delete the account: **Settings → Accounts → Other users → sunroomtest →
+Remove → Delete account and data**. Or, as administrator, `net user sunroomtest /delete` (CMD or PowerShell; this
+leaves its folder under `C:\Users`).
+
+### Part 3: the other Linux machine, no NVIDIA card (R5, R9)
+
+Set aside on 30 Dec and still pending. These are Linux terminal commands.
+
+**3.1** Download Sweet Home 3D's Linux bundle (7.5, 64-bit) from <https://www.sweethome3d.com/download.jsp> and
+`Sunroom-0.9.1.sh3p` from the release page, both into `~/Downloads`. Then:
+
+```
+cd ~/Downloads && tar -xzf SweetHome3D-7.5-linux-x64.tgz
+./SweetHome3D-7.5/SweetHome3D ~/Downloads/Sunroom-0.9.1.sh3p
+```
+
+When it says the plug-in was imported, close it and start it again with `./SweetHome3D-7.5/SweetHome3D`.
+
+Verdict, "Did the plugin load, with GPU Photo… in the Tools menu?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**3.2** Open a home, **Tools → GPU Photo…**. It should say "GPU Photo needs an NVIDIA graphics card, and none was
+found", with no download offered, **Render** off, and **Use SH3D photo…**.
+
+Verdict, "Did it say there is no NVIDIA card, before any download?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**3.3** Click **Use SH3D photo…**.
+
+Verdict, "Did Sweet Home 3D's own photo window open?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+### The public page and the source archive
+
+**4.1** In a private browser window (not signed in), open <https://github.com/ksuhiyp/sunroom> and read the README: the
+badges, the gallery, "Why this exists", "Support the project", the licence line, the release and the **Security** tab's
+"Report a vulnerability" button. In the gallery, the Tiny flat picture's window shows the home's own flat green ground
+under a dark sky band: that is the render as made.
+
+Verdict, "Do the credit and the README read right?":
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+Verdict, "Does the Tiny flat picture belong in the gallery?":
+- a) Keep it
+- b) Replace or remove it
+- c) A note (write it)
+
+**4.2** Keep a second copy of the source archive off this PC, if you have not yet. The source offer runs for at least
+three years, and `~/backups/sunroom-source-offer/` (637 MB, 121 files) is the only copy. With a USB drive as `E:`
+(change the letter), and `<distro>` and `<user>` being your WSL distribution and Linux user:
+
+CMD:
+
+```
+robocopy "\\wsl.localhost\<distro>\home\<user>\backups\sunroom-source-offer" "E:\sunroom-source-offer" /E
+```
+
+PowerShell:
+
+```
+Copy-Item -Recurse "\\wsl.localhost\<distro>\home\<user>\backups\sunroom-source-offer" "E:\sunroom-source-offer"
+```
+
+Verdict, "Is there a second copy?":
+- a) Yes
+- b) Not yet

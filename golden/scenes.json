@@ -229,6 +229,36 @@
         "ceilingLight": false,
         "textures": 19
       }
+    },
+    {
+      "id": "georgia",
+      "file": "Georgia.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/Georgia-compressed.sh3d",
+      "sha256": "9ed2990c513911adec23f7797f463911526d9219d67331163257c44189838014",
+      "bytes": 74892712,
+      "required": false,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Villas, by @AeowynFraser)",
+      "role": "Optional: a home of the README's SunFlow comparison; 3 levels, 509 pieces, 85 lights, sky and ground textures",
+      "covers": [
+        "UC-18",
+        "G3",
+        "G11"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "top",
+        "levels": 3,
+        "rooms": 30,
+        "furniture": 509,
+        "doorsWindows": 95,
+        "lights": 85,
+        "pointSources": 113,
+        "meshLights": 0,
+        "skyTexture": true,
+        "groundTexture": true,
+        "ceilingLight": false,
+        "textures": 189
+      }
     }
   ]
 }

@@ -6,7 +6,7 @@ scene covers (rule and AC ids) and a measured profile (levels, lights, textures�
 
 ```bash
 python3 golden/fetch.py          # 4 required scenes, ~55 MB, into golden/scenes/
-python3 golden/fetch.py --all    # plus 3 optional ones, ~60 MB more
+python3 golden/fetch.py --all    # plus 4 optional ones, ~135 MB more
 ```
 
 | Id | Role | Required |
@@ -18,13 +18,17 @@ python3 golden/fetch.py --all    # plus 3 optional ones, ~60 MB more
 | `bedroom` | 206 point sources in one room | optional (review home) |
 | `factory-house` | 118 textures, sky and ground textures, 4 levels | optional (review home) |
 | `modern-office` | Mesh lights only | optional (review home) |
+| `georgia` | 3 levels, 509 pieces, 85 lights; sky and ground textures | optional (README comparison) |
 
-The three optional homes are the review homes of Phase 2 Plan 9 (BL-135): outside the gate's
+`bedroom`, `factory-house` and `modern-office` are the review homes of Phase 2 Plan 9 (BL-135): outside the gate's
 pack, never in `ComparisonCases.all()`, each compared by day and by night from its own camera and
 from a second camera set by a fixed rule (`ReviewView`, spec §5.3), with no SunFlow or YafaRay
 reference: `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.compare.review=true`
 (`ComparisonCases.review()`: twelve cases, `bedroom`, `bedroom-night`, `bedroom-view2`,
 `bedroom-view2-night`, and the same four for the other two).
+
+`georgia` (Villas, by @AeowynFraser) joined on 30 Dec 2026 for the README's comparison of SunFlow and Sunroom, with
+`factory-house`, `modern-flat` and `modern-office`.
 
 The three gallery homes stand in for the “3 of Suhayb's homes” in AC-01-1 until real ones
 are added; add your own by appending to `scenes.json`.
@@ -35,7 +39,8 @@ for them (site footer: © Space Mushrooms, all rights reserved; some are by comm
 authors). They are downloaded for local testing only: **do not commit or redistribute** the
 `.sh3d` files (`golden/scenes/` is git-ignored). Renders of all seven homes may be
 published: eTeks approved it on 25 Dec 2026, the homes by community authors included
-(`docs/decisions.md`; the announcement's gallery, BL-231). Until then they stayed internal.
+(`docs/decisions.md`; the announcement's gallery, BL-231). Until then they stayed internal. `georgia`, added
+later, is covered by the same permission (Suhayb, 30 Dec 2026).
 
 ## Local homes
 

@@ -1,0 +1,8 @@
+Renders made by Suhayb with Sunroom of homes from sweethome3d.com.
+The homes are © their authors and Space Mushrooms, all rights reserved.
+
+The images are published with eTeks' permission of 25 December 2026, which covers the homes by community
+authors too.
+
+They are not covered by this repository's licences (GPL-2.0-or-later, Apache-2.0), and no right to reuse
+them is granted.

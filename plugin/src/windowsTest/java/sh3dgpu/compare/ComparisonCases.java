@@ -110,17 +110,18 @@ public final class ComparisonCases {
   /**
    * The README comparison's homes, in order, each with the saved camera its two images are taken from
    * ({@link SavedCamera}: a stored point of view's name, {@link SavedCamera#HOME_CAMERA} or
-   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates}; null until then,
-   * and a README case of a home with no camera fails when it is run, saying so ({@link Case#applyTo}).
+   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates} (30 Dec 2026); a README case of a home with no
+   * camera (null) fails when it is run, saying so ({@link Case#applyTo}).
    */
   static final Map<String, String> README_CAMERAS;
 
   static {
     Map<String, String> cameras = new LinkedHashMap<String, String>();
-    cameras.put("factory-house", null);
-    cameras.put("georgia", null);
-    cameras.put("modern-flat", null);
-    cameras.put("modern-office", null);
+    // Suhayb's picks of 30 Dec 2026 among the Draft candidates (cand-<home>-<n>).
+    cameras.put("factory-house", "Lower office");
+    cameras.put("georgia", SavedCamera.OBSERVER_CAMERA);
+    cameras.put("modern-flat", SavedCamera.HOME_CAMERA);
+    cameras.put("modern-office", SavedCamera.HOME_CAMERA);
     README_CAMERAS = Collections.unmodifiableMap(cameras);
   }
 

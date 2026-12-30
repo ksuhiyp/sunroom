@@ -2053,6 +2053,24 @@ Both GPU runs on 29 Dec 2026, RTX 3070 Ti, driver 621.47, the 0.15.1 zips from a
 The GPU suite (`-m gpu`) and the other Windows classes were not run for P3-6: the renderer's code is unchanged. The PC
 has crashed in GPU test runs (bugcheck 0x133, 22 and 28 Dec), and finding the cause is in the backlog.
 
+### The release (29 Dec 2026)
+
+- **Merge:** `p3-6-release` merged into main as `dae5a94` (`--no-ff`, its tree that of the branch's head `68ca5c8`).
+  `Sunroom-0.9.0.sh3p` was rebuilt from `68ca5c8` (`Sunroom-Commit` `68ca5c8`): 485,440 bytes, SHA-256
+  `d6b86a639843d756dd710362e74dd7353c64a1afeb75f6271569ed2da026753d`. The release files are kept outside any worktree,
+  in `~/backups/sunroom-release/v0.9.0/` (ruling R-fr1).
+- **Tag and check:** the tag `v0.9.0` on `dae5a94`; `release_check.py --assets ~/backups/sunroom-release/v0.9.0 --tag
+  v0.9.0`: exit 0, all 11 checks pass, `tag` included.
+- **Public:** main and the tag pushed; the repository made public with its description and topics, Issues on, the Wiki
+  off and private vulnerability reporting on; the repository page and the raw README read without signing in.
+- **Published:** v0.9.0 as a GitHub pre-release, <https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0>, with five
+  files: the `.sh3p`, both zips, the manifest and `SHA256SUMS` (402 bytes). Each was downloaded back without signing in
+  and matched its size and SHA-256.
+- **Real download test (BL-243):** after publishing, the plugin's own download code fetched the pinned zip from its
+  GitHub address, through GitHub's redirect: Windows `RealDownloadNetTest` in SH3D 7.6.1's Java 11.0.18, 167,512,486
+  bytes in 237.45 s; Linux `linux_test.sh --real-download` in the 7.5 bundle's Java 1.8.0_202, 230,509,129 bytes in
+  183.67 s. Both exit 0, size and SHA-256 as pinned, the user's folders unchanged.
+
 ## Suhayb's checklist (P3-6)
 
 **Run these after the release is published:** the repository public and v0.9.0 up as a pre-release. Claude says when.
@@ -2238,3 +2256,14 @@ Verdict, "Is the public page as you want it?":
 - a) Pass
 - b) Fail
 - c) A note (write it)
+
+### Results
+
+- **Part 1** (29 Dec 2026): 1.3, 1.4 and 1.5 pass. 1.6: renderer 0.15.1 installed, its `build-info.json` naming commit
+  `99d53dc`; both Draft jobs ended done on the GPU. Windows neither restarted nor reset its display driver during the
+  steps. BL-245 closed.
+- **Part 2** (30 Dec 2026, a new local account): 2.3, 2.4, 2.5 and 2.6 pass: the guide's install steps as written, the
+  renderer installed with no administrator prompt, an image rendered and saved, the support window clear and the
+  account's folder written `~` in `about.txt`. Step 2.7, deleting the account, was still to do when this was written.
+- **Part 3 and the two short items:** set aside by Suhayb on 30 Dec 2026, pending: the Linux machine without an NVIDIA
+  card (R5, R9), the second copy of the source archive, and his look at the public page signed out (R8).

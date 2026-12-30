@@ -34,8 +34,8 @@ The install window downloads the renderer, checks the download, unpacks it and p
 about 168 MB to download and 360 MB on disk on Windows, 231 MB and 560 MB on Linux. Preparing takes a few minutes. No
 administrator rights are needed. When it says "The renderer is installed.", close it and click **Render** in GPU Photo. You do not need to restart Sweet Home 3D.
 
-GPU Photo renders on your own computer. Your home and your images are not sent anywhere: the only thing GPU Photo
-fetches from the internet is the renderer, from the project's release page on GitHub, when you install it.
+GPU Photo renders on your own computer and sends nothing: not your home, not your images. The only download it starts
+itself is its renderer, from the project's release page on GitHub, when you install it.
 
 The renderer goes here:
 
@@ -62,8 +62,9 @@ Open a home, set up the view in the 3D view as for any photo, and choose **Tools
 your graphics card, its memory and its driver.
 
 **Size, Proportions, Date and time.** Set the width and height in pixels. **Proportions** can be 3D view, Square, 4:3,
-3:2, 16:9, 2:1, 2.40:1 or Free. **Date, time** sets where the sun is. These are the same settings Sweet Home 3D's own
-photo uses: they are kept in your home only when you change them, and you save the home yourself as usual.
+3:2, 16:9, 2:1, 2.40:1 or Free. **Date, time** sets where the sun is, and so whether
+the image is by day, at dusk or at night. These are the same settings Sweet Home 3D's own photo uses: they are kept in
+your home only when you change them, and you save the home yourself as usual.
 
 The lens is the one you choose in Sweet Home 3D's **Create photo** window. Depth of field and Spherical (a 360°
 panorama) are rendered. Fisheye is not: it is rendered with the Default lens.
@@ -75,8 +76,8 @@ panorama) are rendered. Fisheye is not: it is rendered with the Default lens.
 set, and changing it here does not change your home.
 
 **Lamps.** A lamp that is switched on in your home glows in the image: its glass, or a small bulb where the light is
-seen directly, shows its light, while the room is lit as before. By day the glowing glass looks evenly lit, and an
-opaque shade stays dark outside. There is nothing to set.
+seen directly, shows its light, while the lamp still lights the room. By day the glowing glass looks evenly lit, and
+an opaque shade stays dark outside. There is nothing to set.
 
 **Render and Stop.** **Render** shows a preview that gets cleaner as it goes. **Stop** ends it early and keeps the image
 made so far, which is grainier than a finished one. A second render of an unchanged home starts much sooner.

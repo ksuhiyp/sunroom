@@ -77,6 +77,9 @@ sweethome3d.com, and the images are shown with eTeks' permission. They are not u
 5. Click **Install renderer…** and wait until it says "The renderer is installed."
 6. Click **Render**.
 
+Upgrading? First delete the older `Sunroom-….sh3p` from Sweet Home 3D's plugins folder
+(`%APPDATA%\eTeks\Sweet Home 3D\plugins` on Windows, `~/.eteks/sweethome3d/plugins` on Linux).
+
 The [user guide](docs/user-guide.md) has every step, the settings, what each message means, and how to uninstall.
 
 ## Help

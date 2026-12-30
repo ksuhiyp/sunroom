@@ -1,5 +1,9 @@
 # Phase 3 gate: the public stills release
 
+**Verdict: go** (Suhayb, 30 Dec 2026), judged on this page with the checklist's part 3 put off. Phase 3's
+`gatePassed` is 30 Dec 2026, and its 193 open items moved to Phase 4 with their priority. Still to do for the
+announcement: Suhayb posts the SourceForge ticket, and v0.9.1's pre-release mark is dropped on his OK.
+
 Suhayb judges this gate. His **go** is to **announce** 0.9.1: he posts the SourceForge plug-ins ticket, and the
 pre-release mark of v0.9.1 is dropped. Criteria R1 to R9: the Phase 3 design §5
 (`docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`); how P3-6 feeds them:
@@ -45,7 +49,8 @@ checked only under WSL on Suhayb's PC, headless (design §7; BL-244). The other 
 
 ## Open items the gate is judged with
 
-Phase 3's open P2 items in `docs/backlog.html` (no P1 is open; 189 P3 items are open):
+Phase 3's open P2 items in `docs/backlog.html` (no P1 was open; 188 P3 items were open). Since the go they are Phase 4's,
+with their priority:
 
 - **BL-215:** the renderer holds about 20 GB of host memory at the largest size that fits, so a PC with 16 GB of RAM
   may page hard or run out of host memory at a size the windows allow.

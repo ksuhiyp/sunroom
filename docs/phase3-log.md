@@ -2601,3 +2601,4 @@ Verdict, "Is there a second copy?":
   in the backlog. It is no gate criterion.
 - **Part 3:** put off by Suhayb on 30 Dec 2026 ("part 3 later"), pending: the Linux machine without an NVIDIA card
   (R5, R9). The gate page was written up for his verdict without it (`docs/phase3-gate.md`).
+- **The gate:** Suhayb's go on 30 Dec 2026 (`docs/phase3-gate.md`).

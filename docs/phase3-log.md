@@ -2594,5 +2594,8 @@ Verdict, "Is there a second copy?":
   the renderer downloaded from the v0.9.1 release and installed with no administrator prompt, an image rendered, saved
   and opened in the viewer, the support window clear and the account's folder written `~` in `about.txt`. 2.7: the
   account deleted.
-- **Part 3 and items 4.1 and 4.2:** pending: the Linux machine without an NVIDIA card (R5, R9), Suhayb's look at the
-  public page signed out with the Tiny flat verdict (R8), and the second copy of the source archive.
+- **4.1** (30 Dec 2026): pass. Suhayb read the public page signed out (the README's badges, gallery, "Why this exists",
+  "Support the project", the licence line, the release and the Security tab's "Report a vulnerability"); the Tiny flat
+  picture stays in the gallery.
+- **Part 3 and item 4.2:** pending: the Linux machine without an NVIDIA card (R5, R9) and the second copy of the source
+  archive.

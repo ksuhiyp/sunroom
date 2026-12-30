@@ -112,7 +112,7 @@ def no_bank_and_a_fake_node(tmp_path, monkeypatch):
     monkeypatch.setattr(gate_check, "find_node", lambda: "node")
 
 
-def make_plugin(plugins, name="Sunroom-0.9.0.sh3p", version="0.9.0"):
+def make_plugin(plugins, name="Sunroom-0.9.1.sh3p", version="0.9.1"):
     plugins.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(plugins / name, "w") as sh3p:
         sh3p.writestr("ApplicationPlugin.properties", f"id=Sunroom\nversion={version}\n")
@@ -298,13 +298,13 @@ def test_BL_135_preflight_refuses_a_renderer_older_than_the_accepted_figures(set
     make_plugin(twice.appdata / "eTeks" / "Sweet Home 3D" / "plugins", "Sunroom-0.3.0.sh3p", "0.3.0")
     assert gate_check.run_gate(twice) == 1
     error = gate_check.load_record(twice.gate)["steps"]["preflight"]["error"]
-    assert "Sunroom-0.3.0.sh3p" in error and "Sunroom-0.9.0.sh3p" in error and "remove" in error.lower()
+    assert "Sunroom-0.3.0.sh3p" in error and "Sunroom-0.9.1.sh3p" in error and "remove" in error.lower()
 
 
-def test_preflight_needs_renderer_0_15_1_and_plugin_0_9_0(setup):
-    """P3-6: the gate judges plugin 0.9.0, the public release, and the renderer it installs, 0.15.1 at least
-    (ruling R-t13a); 0.15.0 and plugin 0.8.0 are refused, 0.15.1 and 0.9.0 pass."""
-    assert gate_check.MIN_RENDERER == "0.15.1" and gate_check.PLUGIN_VERSION == "0.9.0"
+def test_preflight_needs_renderer_0_15_1_and_plugin_0_9_1(setup):
+    """P3-7: the gate judges plugin 0.9.1 and the renderer it installs, 0.15.1 at least (ruling R-t13a); renderer
+    0.15.0 and plugins 0.8.0 and 0.9.0 are refused, 0.15.1 and 0.9.1 pass."""
+    assert gate_check.MIN_RENDERER == "0.15.1" and gate_check.PLUGIN_VERSION == "0.9.1"
     previous = setup(sunroom_render_cmd=[Done(0, json.dumps(dict(HELLO, renderer="0.15.0")) + "\n", 1.0)])
     assert gate_check.run_gate(previous, only=("preflight",)) == 1
     error = gate_check.load_record(previous.gate)["steps"]["preflight"]["error"]
@@ -312,13 +312,14 @@ def test_preflight_needs_renderer_0_15_1_and_plugin_0_9_0(setup):
 
     old_plugin = setup()
     plugins = old_plugin.appdata / "eTeks" / "Sweet Home 3D" / "plugins"
-    (plugins / "Sunroom-0.9.0.sh3p").unlink()
-    make_plugin(plugins, "Sunroom-0.8.0.sh3p", "0.8.0")
-    assert gate_check.run_gate(old_plugin, only=("preflight",)) == 1
-    error = gate_check.load_record(old_plugin.gate)["steps"]["preflight"]["error"]
-    assert "plugin 0.8.0" in error and "Sunroom-0.9.0.sh3p" in error
+    (plugins / "Sunroom-0.9.1.sh3p").unlink()
+    for version in ("0.8.0", "0.9.0"):
+        make_plugin(plugins, f"Sunroom-{version}.sh3p", version)
+        assert gate_check.run_gate(old_plugin, only=("preflight",)) == 1
+        error = gate_check.load_record(old_plugin.gate)["steps"]["preflight"]["error"]
+        assert f"plugin {version}" in error and "Sunroom-0.9.1.sh3p" in error
+        (plugins / f"Sunroom-{version}.sh3p").unlink()   # the fixture's folders are shared by its contexts
 
-    (plugins / "Sunroom-0.8.0.sh3p").unlink()   # the fixture's folders are shared by its contexts
     make_plugin(plugins)
     current = setup(sunroom_render_cmd=[Done(0, json.dumps(dict(HELLO, renderer="0.15.1")) + "\n", 1.0)])
     assert gate_check.run_gate(current, only=("preflight",)) == 0

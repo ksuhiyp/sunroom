@@ -1211,7 +1211,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String SAVE = add("save");
     static final String OPEN_IN_VIEWER = add("openInViewer");
     static final String OPEN_IN_VIEWER_TIP = add("openInViewerTip");
-    static final String OPEN_FAILED = add("openFailed");
+    static final String OPEN_FAILED = add("openInViewerFailed");
     static final String OPEN_UNSUPPORTED = add("openUnsupported");
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");
     static final String CLOSE = add("close");

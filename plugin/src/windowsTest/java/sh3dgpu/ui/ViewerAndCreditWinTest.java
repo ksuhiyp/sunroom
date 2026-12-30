@@ -168,8 +168,10 @@ class ViewerAndCreditWinTest {
       return null;
     });
 
-    assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.openFailed"), "no program for .png"),
-        dismissMessage());
+    // The words themselves too: a looked-up key alone passes when another reader's text has taken it.
+    String said = dismissMessage();
+    assertTrue(said.startsWith("The image could not be opened in a viewer. Save it with Save\u2026"), said);
+    assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.openInViewerFailed"), "no program for .png"), said);
     assertImageButtons("after a failed open", true);
     assertTrue(onEdt(() -> dialog.brightnessSlider().isEnabled()), "Brightness is on again");
     String logged = pluginLog();
@@ -189,7 +191,9 @@ class ViewerAndCreditWinTest {
       return null;
     });
 
-    assertEquals(LABELS.getString("GPU_PHOTO.openUnsupported"), dismissMessage());
+    String said = dismissMessage();
+    assertTrue(said.startsWith("This system cannot open images from Sweet Home 3D. Save it with Save\u2026"), said);
+    assertEquals(LABELS.getString("GPU_PHOTO.openUnsupported"), said);
     assertImageButtons("afterwards", true);
     String logged = pluginLog().substring(before);
     assertTrue(logged.contains("GPU Photo could not open the image"), logged);
@@ -210,7 +214,8 @@ class ViewerAndCreditWinTest {
     });
 
     String said = dismissMessage();
-    String start = MessageFormat.format(LABELS.getString("GPU_PHOTO.openFailed"), "");
+    String start = MessageFormat.format(LABELS.getString("GPU_PHOTO.openInViewerFailed"), "");
+    assertTrue(start.startsWith("The image could not be opened in a viewer"), start);
     assertTrue(said.startsWith(start), said);
     assertTrue(opener.opened.isEmpty(), "the opener is not called");
     assertImageButtons("afterwards", true);

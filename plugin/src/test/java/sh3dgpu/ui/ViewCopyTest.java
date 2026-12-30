@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -16,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -110,17 +112,32 @@ class ViewCopyTest {
   }
 
   @Test
-  void aLongHomeNameKeepsTheCopysNumber() throws IOException {
+  void aLongHomeNameIsCutAndKeepsTheCopysNumber() throws IOException {
+    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+      Path shown = shownImage();
+      char[] letters = new char[400];
+      Arrays.fill(letters, 'h');
+      String home = new String(letters);
+
+      Path first = ViewCopy.write(shown, home, config, false);
+      Path second = ViewCopy.write(shown, home, config, false);
+
+      String cut = home.substring(0, 40);
+      assertEquals("view 1 - " + cut + ".png", first.getFileName().toString());
+      assertEquals("view 2 - " + cut + ".png", second.getFileName().toString());
+    });
+  }
+
+  @Test
+  void theCutNeverSplitsASurrogatePair() throws IOException {
     Path shown = shownImage();
-    char[] letters = new char[300];
+    char[] letters = new char[39];
     Arrays.fill(letters, 'h');
-    String home = new String(letters);
+    String before = new String(letters);   // the pair then starts at the 40th character
 
-    Path first = ViewCopy.write(shown, home, config, false);
-    Path second = ViewCopy.write(shown, home, config, false);
+    Path copy = ViewCopy.write(shown, before + "\uD83D\uDE00" + "more letters", config, false);
 
-    assertTrue(first.getFileName().toString().startsWith("view 1 - hhh"), first.toString());
-    assertTrue(second.getFileName().toString().startsWith("view 2 - hhh"), second.toString());
+    assertEquals("view 1 - " + before + ".png", copy.getFileName().toString());
   }
 
   @Test

@@ -49,6 +49,7 @@ import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
@@ -66,7 +67,7 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
- * "Open in viewer" in GPU Photo (BL-154) and the LuxCoreRender credit in both render windows (BL-263) in SH3D's own
+ * "Open in viewer" and Save… in GPU Photo (BL-154) and the LuxCoreRender credit in both render windows (BL-263) in SH3D's own
  * Java on the Windows desktop: the real {@link GpuPhotoDialog} and {@link GpuPhotoController} with a scripted renderer
  * that only writes the images it is told to (nothing is rendered), the real {@link PointsOfViewDialog} with no
  * controller, and an opener that records what it is given, so no viewer or browser is started. The job folders are
@@ -221,6 +222,52 @@ class ViewerAndCreditWinTest {
     assertImageButtons("afterwards", true);
     String logged = pluginLog().substring(before);
     assertTrue(logged.contains("GPU Photo could not open the image"), logged);
+  }
+
+  @Test
+  void saveWritesTheImageWithSaveOpenAndBrightnessOffMeanwhile(@TempDir Path folder) throws Exception {
+    rendered();
+    Path target = folder.resolve("saved.png");
+
+    // All in one task on the event thread: the controls cannot come back before it ends, however fast the write is.
+    CompletableFuture<Path> saved = onEdt(() -> {
+      CompletableFuture<Path> first = dialog.saveTo(target);
+      assertFalse(dialog.saveButton().isEnabled(), "Save\u2026 is off while it saves");
+      assertFalse(dialog.openButton().isEnabled(), "Open in viewer is off");
+      assertFalse(dialog.brightnessSlider().isEnabled(), "Brightness is off");
+      assertFalse(dialog.autoButton().isEnabled(), "Auto is off");
+      assertTrue(dialog.saveTo(folder.resolve("second.png")).isCompletedExceptionally(), "no second save meanwhile");
+      return first;
+    });
+
+    assertEquals(target, saved.get(LIMIT_S, TimeUnit.SECONDS));
+    waitUntil("Save\u2026 comes back", LIMIT_S, () -> dialog.saveButton().isEnabled());
+    BufferedImage image = ImageIO.read(target.toFile());
+    assertNotNull(image, "an image");
+    assertEquals(320, image.getWidth());
+    assertEquals(240, image.getHeight());
+    assertFalse(Files.exists(folder.resolve("second.png")), "the second save wrote nothing");
+    assertImageButtons("after saving", true);
+    assertTrue(onEdt(() -> dialog.brightnessSlider().isEnabled()), "Brightness is on again");
+    assertTrue(onEdt(() -> dialog.autoButton().isEnabled()), "Auto is on again");
+  }
+
+  @Test
+  void aFailedSaveSaysSoAndTheButtonsComeBack(@TempDir Path folder) throws Exception {
+    rendered();
+    Path target = folder.resolve("no such folder").resolve("saved.png");
+
+    onEdt(() -> {
+      dialog.saveTo(target);
+      return null;
+    });
+
+    String said = dismissMessage();
+    assertTrue(said.startsWith("The image could not be saved to " + target + "."), said);
+    assertFalse(Files.exists(target), "nothing is written");
+    assertImageButtons("after a failed save", true);
+    assertTrue(onEdt(() -> dialog.brightnessSlider().isEnabled()), "Brightness is on again");
+    assertTrue(onEdt(() -> dialog.autoButton().isEnabled()), "Auto is on again");
   }
 
   @Test

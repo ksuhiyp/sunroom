@@ -28,7 +28,9 @@ reference: `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.co
 `bedroom-view2-night`, and the same four for the other two).
 
 `georgia` (Villas, by @AeowynFraser) joined on 30 Dec 2026 for the README's comparison of SunFlow and Sunroom, with
-`factory-house`, `modern-flat` and `modern-office`.
+`factory-house`, `modern-flat` and `modern-office`: never in `ComparisonCases.all()` either, each home by day and by
+night from one saved camera at 1280 × 720 (`ComparisonCases.readme()`, `README_CAMERAS`):
+`plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.compare.readme=true`.
 
 The three gallery homes stand in for the “3 of Suhayb's homes” in AC-01-1 until real ones
 are added; add your own by appending to `scenes.json`.

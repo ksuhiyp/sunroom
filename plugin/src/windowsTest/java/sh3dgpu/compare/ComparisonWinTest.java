@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.compare;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -45,6 +46,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.compare.ComparisonCases.Case;
+import sh3dgpu.compare.ComparisonCases.SavedCamera;
 import sh3dgpu.compare.ReferenceRenderer.Engine;
 import sh3dgpu.exporter.PackageCheck;
 
@@ -99,6 +101,13 @@ import sh3dgpu.exporter.PackageCheck;
  * with no SunFlow and no YafaRay render ({@code case.json}'s {@code sunflowNote} and {@code yafarayNote} say
  * {@link #REVIEW_NOTE}; {@code compare.py} renders a case with no reference as usual). A second-view case's
  * {@code case.json} also has a {@code view} block: the rule, the room and the camera it chose.
+ *
+ * <p>With {@code -Dsunroom.compare.readme=true} the cases are {@link ComparisonCases#readme}: the README's comparison of
+ * SunFlow and Sunroom, four gallery homes from one saved camera each, by day and by night, at 1280 x 720 for both
+ * engines (the case's {@link Case#size}, not its lens's shape), the GPU package at preset {@code high}; SunFlow as for
+ * every case, cached by its reference name, and no YafaRay ({@code yafarayNote} {@link #README_NOTE}). Such a case's
+ * {@code case.json} has a {@code camera} block: the saved camera's label, its kind, place, angles and lens, its own
+ * time and the time rendered, which rule gave it and the sun's elevation then.
  */
 @Tag("slow")
 class ComparisonWinTest {
@@ -114,6 +123,9 @@ class ComparisonWinTest {
   /** {@code true}: the review homes (BL-135), exported with no reference render. */
   private static final String REVIEW_PROPERTY = "sunroom.compare.review";
   static final String REVIEW_NOTE = "review home: no reference (sunroom.compare.review)";
+  /** {@code true}: the README's comparison ({@link ComparisonCases#readme}). */
+  private static final String README_PROPERTY = "sunroom.compare.readme";
+  static final String README_NOTE = "README case: no YafaRay reference (sunroom.compare.readme)";
   /**
    * {@code KEY=VALUE[,KEY=VALUE...]} (ASCII): tunables of {@code config/tunables.json}, such as {@code roughnessFloor=0},
    * that the exporter runs with at these values instead of the packed ones, for a package that shows a setting at its
@@ -128,12 +140,13 @@ class ComparisonWinTest {
   private static final String[] STATIC_TUNABLES = {"lightUnits.", "ceilingLight."};
   /** The {@code view} block of a second-view case's {@code case.json}. */
   private static final String VIEW_BLOCK = "view";
+  /** The {@code camera} block of a saved-camera case's {@code case.json} (a README case). */
+  private static final String CAMERA_BLOCK = "camera";
   /** The field of {@code case.json} that records {@code -Dsunroom.compare.exportOverrides}, when it was given. */
   static final String EXPORT_OVERRIDES_FIELD = "exportOverrides";
   private static final String PATCHES_FILE = "patches.json";
   /** Relative tolerance on a light's watts and colour in the package (float32 in the exporter). */
   private static final double LIGHT_TOLERANCE = 1e-4;
-  private static final String PRESET = "standard";
   private static final String TONEMAP = "auto";
   private static final String CASE_FILE = "case.json";
   /** The low-sun, dusk and twilight packages export the sun within this of its target elevation (Plan 3 Task 10). */
@@ -155,6 +168,19 @@ class ComparisonWinTest {
   /** Whether this run is of the review homes ({@code -Dsunroom.compare.review=true}): no reference is rendered. */
   static boolean review() {
     return Boolean.getBoolean(REVIEW_PROPERTY);
+  }
+
+  /**
+   * Whether this run is of the README's comparison ({@code -Dsunroom.compare.readme=true}): no YafaRay.
+   *
+   * @throws IllegalArgumentException for another value than {@code true} or none, so a mistyped one is not read as false
+   */
+  static boolean readme() {
+    String mode = System.getProperty(README_PROPERTY, "").trim();
+    if (!mode.isEmpty() && !"true".equals(mode)) {
+      throw new IllegalArgumentException(README_PROPERTY + "=" + mode + ": the value is true");
+    }
+    return "true".equals(mode);
   }
 
   /**
@@ -217,13 +243,23 @@ class ComparisonWinTest {
 
   /** The cases of this run: every case, or those {@code sunroom.compare.cases} names, in its order. */
   static List<Case> cases() throws IOException {
-    if (review() && Boolean.getBoolean(CALIBRATION_PROPERTY)) {
-      throw new IllegalStateException(REVIEW_PROPERTY + " and " + CALIBRATION_PROPERTY + " are two other sets of cases");
+    List<String> sets = new ArrayList<String>();
+    for (String property : new String[] {REVIEW_PROPERTY, CALIBRATION_PROPERTY}) {
+      if (Boolean.getBoolean(property)) {
+        sets.add(property);
+      }
+    }
+    if (readme()) {
+      sets.add(README_PROPERTY);
+    }
+    if (sets.size() > 1) {
+      throw new IllegalStateException(String.join(" and ", sets) + " are other sets of cases: name one");
     }
     exportOverrides();   // a bad override fails the run now, before any export
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
         ? ComparisonCases.calibration(compareRoot().resolve("calib"), GOLDEN)
-        : review() ? ComparisonCases.review(GOLDEN) : ComparisonCases.all(GOLDEN);
+        : review() ? ComparisonCases.review(GOLDEN)
+        : readme() ? ComparisonCases.readme(GOLDEN) : ComparisonCases.all(GOLDEN);
     String wanted = System.getProperty(CASES_PROPERTY, "").trim();
     if (wanted.isEmpty()) {
       return all;
@@ -255,7 +291,7 @@ class ComparisonWinTest {
     JsonNode render = PackageCheck.readJson(run.folder);
     assertEquals(run.shape[0], render.path("image").path("width").asInt(), comparison.id() + ": GPU image width");
     assertEquals(run.shape[1], render.path("image").path("height").asInt(), comparison.id() + ": GPU image height");
-    assertEquals(PRESET, render.path("quality").path("preset").asText());
+    assertEquals(comparison.preset(), render.path("quality").path("preset").asText(), comparison.id() + ": preset");
     assertEquals(TONEMAP, render.path("imagePipeline").path("tonemap").asText());
 
     JsonNode written = JSON.readTree(run.folder.resolve(CASE_FILE).toFile());
@@ -275,9 +311,11 @@ class ComparisonWinTest {
     assertTrue(written.has("yafarayPng") && written.has("yafarayNote"), "case.json says YafaRay's image or why not");
     assertTrue(written.path("yafarayPng").isNull() != written.path("yafarayNote").isNull(),
         comparison.id() + ": either YafaRay's image or why not, " + written);
-    if (review()) {
-      assertTrue(written.path("yafarayPng").isNull(), comparison.id() + ": a review case renders no YafaRay reference");
-      assertEquals(REVIEW_NOTE, written.path("yafarayNote").asText(), comparison.id() + ": yafarayNote");
+    if (review() || readme()) {
+      assertTrue(written.path("yafarayPng").isNull(),
+          comparison.id() + ": a review or README case renders no YafaRay reference");
+      assertEquals(review() ? REVIEW_NOTE : README_NOTE, written.path("yafarayNote").asText(),
+          comparison.id() + ": yafarayNote");
     }
     assertEquals(!exportOverrides().isEmpty(), written.has(EXPORT_OVERRIDES_FIELD),
         comparison.id() + ": case.json records exportOverrides when the run was given some, and only then");
@@ -290,6 +328,11 @@ class ComparisonWinTest {
         comparison.id() + ": case.json has a view block for a second view and for no other case");
     if (comparison.isSecondView()) {
       assertSecondViewBlock(comparison, written.path(VIEW_BLOCK), render.path("camera"));
+    }
+    assertEquals(comparison.savedCamera() != null, written.has(CAMERA_BLOCK),
+        comparison.id() + ": case.json has a camera block for a saved camera and for no other case");
+    if (comparison.size() != null) {
+      assertArrayEquals(comparison.size(), run.shape, comparison.id() + ": the case's own size, for both engines");
     }
     assertEquals(run.ceilingOn, render.path("lights").path("ceiling").size() > 0,
         comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
@@ -369,9 +412,15 @@ class ComparisonWinTest {
     final Camera view;
     /** The view the case put the camera at (its own, or a second view's found on the clone), or null. */
     final ComparisonCases.View applied;
+    /** A saved-camera case's camera time as the home saves it, before the case's variant; null for other cases. */
+    final Long ownTime;
+    /** The sun's elevation in degrees at {@link #ownTime}, or NaN without it. */
+    final double ownSunElevationDeg;
 
-    Shot(Home clone, ComparisonCases.View applied) {
+    Shot(Home clone, ComparisonCases.View applied, Long ownTime) {
       this.applied = applied;
+      this.ownTime = ownTime;
+      this.ownSunElevationDeg = ownTime == null ? Double.NaN : ComparisonCases.sunElevationDeg(clone, ownTime);
       Camera camera = clone.getCamera();
       Compass compass = clone.getCompass();
       this.ceilingOn = clone.getEnvironment().getCeillingLightColor() > 0;
@@ -390,9 +439,20 @@ class ComparisonWinTest {
 
     /** The camera's time as SH3D stores it: the compass zone's wall clock, read in UTC (Camera:291-303). */
     String wallClock() {
+      return wallClockOf(time);
+    }
+
+    /** {@code time}, a camera time, as {@link #wallClock} writes it. */
+    static String wallClockOf(long time) {
       SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT);
       format.setTimeZone(TimeZone.getTimeZone("UTC"));
       return format.format(new Date(time));
+    }
+
+    /** The view of the camera rendered: its place, angles, field of view and lens. */
+    ComparisonCases.View cameraView() {
+      return new ComparisonCases.View(view.getX(), view.getY(), view.getZ(), view.getYaw(), view.getPitch(),
+          view.getFieldOfView(), lens);
     }
   }
 
@@ -409,7 +469,11 @@ class ComparisonWinTest {
 
     Home home = new HomeFileRecorder(0, false, null, false, true).readHome(file.toString());
     Home clone = WinTestKit.snapshot(home).home();
-    Shot shot = onEdt(() -> new Shot(clone, comparison.applyTo(clone)));
+    Shot shot = onEdt(() -> {
+      SavedCamera saved = comparison.savedCamera();
+      Long ownTime = saved == null || saved.label() == null ? null : saved.find(clone).getTime();
+      return new Shot(clone, comparison.applyTo(clone), ownTime);
+    });
     if (comparison.isNight()) {
       assertTrue(shot.sunElevation < threshold("TH-11"), comparison.id() + ": the sun is "
           + shot.sunElevation + " rad high at " + shot.wallClock() + " " + shot.timeZone + ", not below TH-11");
@@ -420,7 +484,12 @@ class ComparisonWinTest {
     }
     assertEquals(comparison.isSecondView() || comparison.view() != null, shot.applied != null,
         comparison.id() + ": a view was applied for a case with a view or a second view, and for no other");
-    int[] shape = ComparisonCases.imageShape(shot.lens);
+    int[] shape = comparison.size() != null ? comparison.size() : ComparisonCases.imageShape(shot.lens);
+    if (comparison.size() != null) {
+      assertTrue(shot.lens == Camera.Lens.PINHOLE || shot.lens == Camera.Lens.NORMAL, comparison.id() + ": a "
+          + shape[0] + " x " + shape[1] + " image needs the Default or the Depth of field lens; the camera's is "
+          + shot.lensName());
+    }
     Reference sunflow = review() ? new Reference(null, null, false, 0, REVIEW_NOTE)
         : noSunflow(comparison.id()) ? new Reference(null, null, false, 0, NO_SUNFLOW_NOTE)
         : reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
@@ -428,6 +497,8 @@ class ComparisonWinTest {
     Reference yafaray;
     if (review()) {
       yafaray = new Reference(null, null, false, 0, REVIEW_NOTE);
+    } else if (readme()) {
+      yafaray = new Reference(null, null, false, 0, README_NOTE);
     } else {
       try {
         yafaray = reference(Engine.YAFARAY, comparison, clone, shape, shot, file, sha256);
@@ -442,7 +513,7 @@ class ComparisonWinTest {
 
     Path folder = PACKAGES.resolve(comparison.id());
     Map<String, String> overrides = exportOverrides();
-    WinTestKit.export(clone, folder, shape[0], shape[1], PRESET, shot.ceilingOn,
+    WinTestKit.export(clone, folder, shape[0], shape[1], comparison.preset(), shot.ceilingOn,
         overrides.isEmpty() ? WinTestKit.CONFIG : WinTestKit.CONFIG.withOverrides(overrides));
     if (comparison.isNight()) {
       assertFalse(PackageCheck.readJson(folder).path("environment").path("sun").path("enabled").asBoolean(true),
@@ -463,6 +534,9 @@ class ComparisonWinTest {
       assertExportedLens(comparison, shot.applied, exported, shape);
       assertExportedCameraIsTheView(comparison, shot.applied, exported.path("camera"));
     }
+    if (comparison.savedCamera() != null) {
+      assertExportedCameraIsTheView(comparison, shot.cameraView(), PackageCheck.readJson(folder).path("camera"));
+    }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());
     written.put("variant", comparison.variant());
@@ -478,6 +552,9 @@ class ComparisonWinTest {
     }
     if (comparison.isSecondView()) {
       written.put(VIEW_BLOCK, viewBlock(shot.applied));
+    }
+    if (comparison.savedCamera() != null) {
+      written.put(CAMERA_BLOCK, cameraBlock(comparison, shot));
     }
     if (!overrides.isEmpty()) {
       written.put(EXPORT_OVERRIDES_FIELD, exportOverridesBlock(overrides));
@@ -574,6 +651,35 @@ class ComparisonWinTest {
     block.put("yaw", (double) view.yaw());
     block.put("pitch", (double) view.pitch());
     block.put("fov", (double) view.fieldOfView());
+    return block;
+  }
+
+  /**
+   * A saved-camera case's {@code camera} block: the camera's label ({@link SavedCamera#label}), the kind of camera
+   * rendered ({@code observer} or {@code top}), its place and angles in SH3D's units (centimetres, radians, as a lamp
+   * view's six numbers), its lens, its own time as the home saves it and the time rendered (both the compass zone's wall
+   * clock), the rule that gave that time ({@code own}: the camera's, the sun high enough; {@code 14:00}: the sun lower
+   * than 15 degrees at the camera's own time; {@code 23:00}: night) and the sun's elevation then.
+   */
+  private static Map<String, Object> cameraBlock(Case comparison, Shot shot) {
+    Camera camera = shot.view;
+    Map<String, Object> block = new LinkedHashMap<String, Object>();
+    block.put("name", comparison.savedCamera().label());
+    block.put("kind", shot.camera);
+    block.put("x_cm", (double) camera.getX());
+    block.put("y_cm", (double) camera.getY());
+    block.put("z_cm", (double) camera.getZ());
+    block.put("yaw", (double) camera.getYaw());
+    block.put("pitch", (double) camera.getPitch());
+    block.put("fov", (double) camera.getFieldOfView());
+    block.put("lens", shot.lensName());
+    block.put("ownTime", Shot.wallClockOf(shot.ownTime));
+    block.put("ownSunElevation_deg", shot.ownSunElevationDeg);
+    block.put("time", shot.wallClock());
+    block.put("timeRule", comparison.isNight() ? String.format(Locale.ROOT, "%02d:00", ComparisonCases.NIGHT_HOUR)
+        : shot.ownSunElevationDeg >= ComparisonCases.README_DAY_MIN_ELEVATION_DEG ? "own"
+        : String.format(Locale.ROOT, "%02d:00", ComparisonCases.README_DAY_FALLBACK_HOUR));
+    block.put("sunElevation_deg", Math.toDegrees(shot.sunElevation));
     return block;
   }
 

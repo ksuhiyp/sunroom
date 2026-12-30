@@ -811,6 +811,172 @@ class ComparisonCasesWinTest {
     }
   }
 
+  /**
+   * {@code readme()} is the README comparison's four homes, in order, each by day ({@link ComparisonCases#DAYLIGHT}, the
+   * home's own ceiling setting) and by night (the ceiling light on), at 1280 x 720 with the package at High, from the
+   * saved camera of {@code README_CAMERAS}; none of them is in {@code all()}.
+   */
+  @Test
+  void readme_cases_are_four_homes_by_day_and_by_night_at_1280_x_720() throws Exception {
+    List<String> homes = Arrays.asList("factory-house", "georgia", "modern-flat", "modern-office");
+    assertEquals(homes, new ArrayList<String>(ComparisonCases.README_CAMERAS.keySet()), "the README's homes, in order");
+    List<String> expected = new ArrayList<String>();
+    for (String home : homes) {
+      expected.add("readme-" + home + "-day");
+      expected.add("readme-" + home + "-night");
+    }
+    List<Case> readme = ComparisonCases.readme(GOLDEN);
+    List<String> ids = new ArrayList<String>();
+    for (Case comparison : readme) {
+      ids.add(comparison.id());
+    }
+    assertEquals(expected, ids, "the README cases, in order");
+
+    Map<String, String> sha = new HashMap<String, String>();
+    for (JsonNode entry : new ObjectMapper().readTree(GOLDEN.resolve(ComparisonCases.SCENE_LIST).toFile()).path("scenes")) {
+      sha.put(entry.path("id").asText(), entry.path("sha256").asText());
+    }
+    Set<String> packIds = new HashSet<String>();
+    for (Case comparison : ComparisonCases.all(GOLDEN)) {
+      packIds.add(comparison.id());
+    }
+    for (Case comparison : readme) {
+      String home = comparison.id().replaceAll("^readme-|-(day|night)$", "");
+      boolean night = comparison.id().endsWith("-night");
+      assertEquals(sha.get(home), comparison.sha256(), comparison.id() + ": the SHA-256 of golden/scenes.json");
+      assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAYLIGHT, comparison.variant(), comparison.id());
+      assertEquals(night ? Boolean.TRUE : null, comparison.ceilingLights(),
+          comparison.id() + ": the ceiling light on at night, the home's own setting by day");
+      assertArrayEquals(new int[] {1280, 720}, comparison.size(), comparison.id());
+      assertEquals("high", comparison.preset(), comparison.id());
+      assertNotNull(comparison.savedCamera(), comparison.id());
+      assertEquals(ComparisonCases.README_CAMERAS.get(home), comparison.savedCamera().label(), comparison.id());
+      assertNull(comparison.view(), comparison.id());
+      assertFalse(comparison.isSecondView(), comparison.id());
+      assertFalse(packIds.contains(comparison.id()), comparison.id() + " is not a case of the gate's pack");
+    }
+    for (Case comparison : ComparisonCases.all(GOLDEN)) {
+      assertNull(comparison.size(), comparison.id() + ": the pack keeps its lens's shape");
+      assertEquals("standard", comparison.preset(), comparison.id() + ": the pack keeps preset standard");
+      assertNull(comparison.savedCamera(), comparison.id());
+    }
+  }
+
+  /** A README case of a home with no camera chosen fails when applied, naming the table and the home's points of view. */
+  @Test
+  void readme_case_without_a_chosen_camera_fails_saying_so() throws Exception {
+    Case unchosen = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera(null), 1280, 720, "high");
+    String message = assertThrows(IllegalStateException.class, () -> WinTestKit.onEdt(() -> {
+      Home clone = homeWithPointsOfView();
+      return unchosen.applyTo(clone);
+    })).getMessage();
+    assertTrue(message.contains("readme-x-day") && message.contains("README_CAMERAS") && message.contains("Kitchen")
+        && message.contains("Garden"), message);
+  }
+
+  /**
+   * A saved camera goes to the stored point of view of its name as SH3D's Go to point of view does: a stored observer
+   * view moves the observer camera, with its time and lens, and makes it the home's camera; a stored top view the top
+   * camera. {@code daylight} keeps the camera's time when the sun is at least 15 degrees high then, else sets 14:00 on its
+   * date; night sets 23:00 on it, and the README's night has the ceiling light on.
+   */
+  @Test
+  void readme_saved_camera_goes_to_the_point_of_view_and_sets_the_readme_day_or_night() throws Exception {
+    Object[] kitchen = applySaved("Kitchen", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, kitchen[0], "the observer camera is the home's camera");
+    assertArrayEquals(new float[] {300, 120, 160, 1.0f, 0.1f, 1.1f}, (float[]) kitchen[1], 1e-5f, "at the view");
+    assertEquals(Camera.Lens.NORMAL, kitchen[2], "with the view's lens");
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 12, 30), ((Long) kitchen[3]).longValue(),
+        "the sun is high at the view's own time: kept");
+
+    Object[] garden = applySaved("Garden", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, garden[0]);
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 14, 0), ((Long) garden[3]).longValue(),
+        "the sun is below 15 degrees at the view's own time (03:10): 14:00 on its date");
+
+    Object[] night = applySaved("Kitchen", ComparisonCases.NIGHT, Boolean.TRUE);
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 23, 0), ((Long) night[3]).longValue(), "night: 23:00 on its date");
+    assertEquals(ComparisonCases.CEILING_LIGHT_ON, ((Integer) night[4]).intValue(), "the ceiling light on");
+
+    Object[] aerial = applySaved("Aerial", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.FALSE, aerial[0], "a stored top view makes the top camera the home's camera");
+    assertArrayEquals(new float[] {500, 900, 800, 3.0f, 0.7f, 1.0f}, (float[]) aerial[1], 1e-5f);
+
+    Object[] home = applySaved(ComparisonCases.SavedCamera.HOME_CAMERA, ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, home[0], "the home camera is the home's camera as saved, its observer camera");
+    float[] observer = WinTestKit.onEdt(() -> pose(homeWithPointsOfView().getObserverCamera()));
+    assertArrayEquals(observer, (float[]) home[1], 1e-5f, "where the home's observer camera was saved");
+
+    String unknown = assertThrows(IllegalStateException.class, () -> applySaved("Cellar", ComparisonCases.DAYLIGHT,
+        null)).getMessage();
+    assertTrue(unknown.contains("Cellar") && unknown.contains("Kitchen"), unknown);
+  }
+
+  /**
+   * The saved camera's label is part of a README case's reference name; the reference names of every other case are
+   * as before (Plan 2's, and a view's {@code -v<digest>}).
+   */
+  @Test
+  void readme_reference_name_carries_the_saved_camera() throws IOException {
+    Case kitchen = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera("Kitchen"), 1280, 720, "high");
+    Case garden = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera("Garden"), 1280, 720, "high");
+    assertTrue(kitchen.referenceName(1280, 720).startsWith("readme-x-day-000000000000-1280x720-daylight-home-c"),
+        kitchen.referenceName(1280, 720));
+    assertNotEquals(kitchen.referenceName(1280, 720), garden.referenceName(1280, 720));
+    Case plain = new Case("x", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAY, null);
+    assertEquals("x-000000000000-1024x768-day-home", plain.referenceName(1024, 768), "Plan 2's names are unchanged");
+  }
+
+  /** {@link #homeWithPointsOfView}'s clone with the stored camera {@code label} applied by a README-style case. */
+  private static Object[] applySaved(String label, String variant, Boolean ceiling) throws Exception {
+    Case saved = Case.atSavedCamera("readme-x-" + variant, Paths.get("x.sh3d"), NO_HASH, variant, ceiling,
+        new ComparisonCases.SavedCamera(label), 1280, 720, "high");
+    return WinTestKit.onEdt(() -> {
+      Home clone = homeWithPointsOfView();
+      saved.applyTo(clone);
+      Camera camera = clone.getCamera();
+      return new Object[] {camera == clone.getObserverCamera(), pose(camera), camera.getLens(), camera.getTime(),
+          clone.getEnvironment().getCeillingLightColor()};
+    });
+  }
+
+  /**
+   * {@link #homeWithStoredCamera} in Paris, its camera at noon on 21 June 2026, with three stored points of view:
+   * {@code Kitchen} (an observer view through the Depth of field lens at 12:30), {@code Garden} (an observer view at
+   * 03:10, the sun below the horizon) and {@code Aerial} (a top view).
+   */
+  private static Home homeWithPointsOfView() {
+    Home home = homeWithStoredCamera();
+    Compass compass = home.getCompass();
+    compass.setLatitude((float) Math.toRadians(48.8667));
+    compass.setLongitude((float) Math.toRadians(2.3333));
+    compass.setTimeZone("Europe/Paris");
+    home.getObserverCamera().setTime(wallClock(2026, Calendar.JUNE, 21, 12, 0));
+    ObserverCamera kitchen = new ObserverCamera(300, 120, 160, 1.0f, 0.1f, 1.1f);
+    kitchen.setTime(wallClock(2026, Calendar.JUNE, 21, 12, 30));
+    kitchen.setLens(Camera.Lens.NORMAL);
+    kitchen.setName("Kitchen");
+    ObserverCamera garden = new ObserverCamera(100, 900, 170, 2.0f, 0f, 1.2f);
+    garden.setTime(wallClock(2026, Calendar.JUNE, 21, 3, 10));
+    garden.setName("Garden");
+    Camera aerial = new Camera(500, 900, 800, 3.0f, 0.7f, 1.0f);
+    aerial.setTime(wallClock(2026, Calendar.JUNE, 21, 12, 0));
+    aerial.setName("Aerial");
+    home.setStoredCameras(Arrays.asList(kitchen, garden, aerial));
+    return home;
+  }
+
+  /** A camera time as SH3D stores it: the compass zone's wall clock read in a UTC calendar (Camera:291-303). */
+  private static long wallClock(int year, int month, int day, int hour, int minute) {
+    Calendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    calendar.clear();
+    calendar.set(year, month, day, hour, minute, 0);
+    return calendar.getTimeInMillis();
+  }
+
   /** The lens of one of {@link #LENS_CASES}: Depth of field is SH3D's NORMAL lens. */
   private static Camera.Lens lensOf(String id) {
     return "example7-dof".equals(id) ? Camera.Lens.NORMAL : Camera.Lens.SPHERICAL;

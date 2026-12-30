@@ -34,6 +34,9 @@ The install window downloads the renderer, checks the download, unpacks it and p
 about 168 MB to download and 360 MB on disk on Windows, 231 MB and 560 MB on Linux. Preparing takes a few minutes. No
 administrator rights are needed. When it says "The renderer is installed.", close it and click **Render** in GPU Photo. You do not need to restart Sweet Home 3D.
 
+GPU Photo renders on your own computer. Your home and your images are not sent anywhere: the only thing GPU Photo
+fetches from the internet is the renderer, from the project's release page on GitHub, when you install it.
+
 The renderer goes here:
 
 - Windows: `%LOCALAPPDATA%\Sunroom\renderer`

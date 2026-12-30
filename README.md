@@ -24,7 +24,7 @@ GPU Photo is a Sweet Home 3D plugin. You choose a view, a size and a quality, an
 - **Four qualities.** Draft, Standard and High, or Custom: render for the minutes you choose, from 1 to 120.
 - **Brightness after rendering.** Make the image brighter or darker while it renders or after, without rendering
   again.
-- **Day or night from your home's date and time**, the same setting Sweet Home 3D's own photo uses.
+- **Day, dusk or night from your home's date and time**, the same setting Sweet Home 3D's own photo uses.
 - **Lamps that glow.** A lamp that is switched on in your home glows in the image and lights the room.
 - **Depth of field and 360° panoramas**, from the lens you choose in Sweet Home 3D's Create photo window.
 - **One image per saved point of view**, in one batch, each with its own camera, date and time.
@@ -35,7 +35,8 @@ GPU Photo is a Sweet Home 3D plugin. You choose a view, a size and a quality, an
   anywhere.
 
 On an NVIDIA GeForce RTX 3070 Ti, Example 7 at High quality and 1024 × 1024 pixels took 37.4 seconds from **Render**
-to the finished image (the median of three runs).
+to the finished image (the median of three runs, measured on 22 Dec 2026 with an earlier version of the renderer:
+[record](docs/phase3-log.md#p3-1-preset-timing)).
 
 ## Gallery
 

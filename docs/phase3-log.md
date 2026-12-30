@@ -2339,9 +2339,10 @@ Each quotation in the README was matched byte for byte at its source, the typo "
 
 ### Open for the final review
 
-- **A duplicate text key, found while writing this record:** `GPU_PHOTO.openFailed` is in the plugin's
-  `package.properties` twice (Open in viewer's message, and "GPU Photo could not open"). The later one wins, so a failed
-  Open in viewer would not suggest **Save…**, against the design and the guide. Read from the source, not run.
+- **Fixed: a duplicate text key, found while writing this record.** `GPU_PHOTO.openFailed` was in the plugin's
+  `package.properties` twice (Open in viewer's message, and "GPU Photo could not open"); the later one won, so a failed
+  Open in viewer did not suggest **Save…**, against the design and the guide. Fixed in 0c7334b: the key is now
+  `GPU_PHOTO.openInViewerFailed`, a duplicate-key test was added, and the Windows tests assert the shown text.
 - A long home name is in the copy's path twice (job folder and file name), which may pass Windows' 260 characters;
   the coordinator recommends cutting the name in the copy at about 40.
 - Smaller test gaps: the long-name test has no time limit, the button row is checked only at its packed size, the

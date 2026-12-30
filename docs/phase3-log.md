@@ -2305,7 +2305,8 @@ No GPU work on this branch (the renderer's code is unchanged), so the GPU suite 
 - **Plugin unit tests** (after the first commit): 990 tests, 0 failed, 1 skipped; `ViewCopyTest` 7 of them.
 - **Windows, scripted renderer** (after the credit): `ViewerAndCreditWinTest` 10 tests and `PointsOfViewDialogWinTest`
   11, 0 failed.
-- **`GpuPhotoDialogWinTest`**, which needs the real GPU: to be run at the end of the branch.
+- **`GpuPhotoDialogWinTest`**, which needs the real GPU: run once at the end of the branch with Suhayb's OK (30 Dec
+  2026, on `e65289a`, the GPU idle before and after): 25 tests, 0 failures, 0 errors, 0 skipped.
 - **`plugin/tools` pytest**, GPU hidden, `-m "not gpu"` (after the version change): 858 passed.
 - **`./gradlew build`** (after the version change): successful. The `.sh3p` it built predates its commit, so the release
   file is rebuilt from the final commit.
@@ -2330,8 +2331,9 @@ Each quotation in the README was matched byte for byte at its source, the typo "
   backlog pages is made after the final review's fixes, as the branch's last commit before the merge question.
 - **R4:** subagents returned their reports as text.
 - **R5:** no subagent runs tests with the GPU visible; Windows tests here use the scripted renderer, one class at a time.
-- **R6:** `GpuPhotoDialogWinTest` renders for real, so it was not run per task: it runs once at the end of the branch,
-  with Suhayb told first.
+- **R6:** `GpuPhotoDialogWinTest` renders for real, so it was not run per task: it ran once at the end of the branch,
+  with Suhayb's OK (25 of 25). **R15:** that result is recorded after the merge, so the release's `.sh3p` (built from
+  `e65289a`) has the same tree as the tagged merge commit `e3bdb5b`.
 - **R7:** the README task was split in two: the images and their rights, then the texts.
 - **R8:** "Lamps that glow" stays in the README's features, as the design lists it; the guide got a paragraph, so that
   every feature is in the guide.

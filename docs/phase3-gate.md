@@ -1,8 +1,9 @@
 # Phase 3 gate: the public stills release
 
 **Verdict: go** (Suhayb, 30 Dec 2026), judged on this page with the checklist's part 3 put off. Phase 3's
-`gatePassed` is 30 Dec 2026, and its 193 open items moved to Phase 4 with their priority. Still to do for the
-announcement: Suhayb posts the SourceForge ticket, and v0.9.1's pre-release mark is dropped on his OK.
+`gatePassed` is 30 Dec 2026, and its 193 open items moved to Phase 4 with their priority. 0.9.1 was
+announced the same day: v0.9.1's pre-release mark dropped, and the SourceForge ticket posted by Suhayb
+(https://sourceforge.net/p/sweethome3d/plug-ins/72/).
 
 Suhayb judges this gate. His **go** is to **announce** 0.9.1: he posts the SourceForge plug-ins ticket, and the
 pre-release mark of v0.9.1 is dropped. Criteria R1 to R9: the Phase 3 design §5

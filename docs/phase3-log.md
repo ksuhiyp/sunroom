@@ -2602,3 +2602,7 @@ Verdict, "Is there a second copy?":
 - **Part 3:** put off by Suhayb on 30 Dec 2026 ("part 3 later"), pending: the Linux machine without an NVIDIA card
   (R5, R9). The gate page was written up for his verdict without it (`docs/phase3-gate.md`).
 - **The gate:** Suhayb's go on 30 Dec 2026 (`docs/phase3-gate.md`).
+- **The announcement:** Suhayb posted the SourceForge ticket on 30 Dec 2026, https://sourceforge.net/p/sweethome3d/plug-ins/72/.
+  Checked the same day: public, its `Sunroom-0.9.1.sh3p` has the release file's SHA-256 (`f2d41ce8…`), its GitHub links
+  open, and v0.9.1 is no longer a pre-release. Its text is fuller than the prepared one; `docs/release/sourceforge-ticket.md`
+  now holds it as posted.

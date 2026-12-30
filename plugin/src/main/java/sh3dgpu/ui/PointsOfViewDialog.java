@@ -85,7 +85,8 @@ import sh3dgpu.sidecar.PluginLog;
  * Draft, Standard, High, Custom (its minutes count per view) and Ceiling lights; the format, PNG or JPEG; Brightness:
  * a slider from -3 to +3 EV in thirds, its value and Auto; the preview; the status line; the progress bar with the
  * percentage, the elapsed time and the samples; a message (in an error colour for a failure); Render…, Stop, Open
- * folder and Close.
+ * folder and Close; and under them, at the line's end, GPU Photo's "Rendered with LuxCoreRender" link
+ * ({@link CreditLink}), always shown (BL-263).
  *
  * <p><b>The views</b> are the home's ({@code Home.getStoredCameras()}), in its order, all ticked when the window
  * opens, as SH3D's own batch window ticks them (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/
@@ -188,6 +189,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
   private final JButton stopButton;
   private final JButton openFolderButton;
   private final JButton closeButton;
+  private final CreditLink creditLink;
 
   private PointsOfViewController controller;
   private boolean closed;
@@ -266,6 +268,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       stopButton = new JButton(text(Key.STOP));
       openFolderButton = new JButton(text(Key.OPEN_FOLDER));
       closeButton = new JButton(text(Key.CLOSE));
+      creditLink = new CreditLink(text(Key.RENDERED_WITH), CreditLink.LUXCORE, SystemOpener.DESKTOP);
       autoButton = new JButton(text(Key.AUTO));
       for (JButton waiting : new JButton[] {renderButton, stopButton, openFolderButton}) {
         waiting.setEnabled(false);   // until the controller's first state
@@ -437,6 +440,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
     addWide(content, 12, buttons, GridBagConstraints.HORIZONTAL, 0);
+    GpuPhotoDialog.addCredit(content, 13, creditLink);
     return content;
   }
 
@@ -1036,6 +1040,16 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     return closeButton;
   }
 
+  /** "Rendered with LuxCoreRender", under the buttons. */
+  CreditLink creditLink() {
+    return creditLink;
+  }
+
+  /** Replaces what the credit link opens with (a test's: no browser). */
+  void setOpener(SystemOpener replacement) {
+    creditLink.setOpener(replacement);
+  }
+
   String statusText() {
     return statusLine.getText();
   }
@@ -1094,6 +1108,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     static final String SAMPLES = gpuPhoto("samples");
     static final String STOP = gpuPhoto("stop");
     static final String CLOSE = gpuPhoto("close");
+    static final String RENDERED_WITH = gpuPhoto("renderedWith");
     /** GPU Photo's name of a home never saved, in the title. */
     static final String UNSAVED_HOME = gpuPhoto("unsavedHome");
     /** Each lens rendered with the Default lens for now (the Fisheye only) and its name, GPU Photo's. */

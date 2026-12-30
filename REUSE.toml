@@ -20,6 +20,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Suhayb"
 SPDX-License-Identifier = "Apache-2.0"
 
+# Renders of sweethome3d.com homes, shown with eTeks' permission and not under the repo's licences
+[[annotations]]
+path = "docs/images/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the homes' authors and Space Mushrooms"
+SPDX-License-Identifier = "LicenseRef-Golden-Renders"
+
 # Gradle's wrapper, third-party material that keeps its own licence
 [[annotations]]
 path = "plugin/gradle/wrapper/**"

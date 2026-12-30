@@ -10,12 +10,15 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
@@ -170,6 +173,33 @@ class PackagePropertiesTest {
     }
     Collections.sort(quoted);
     assertEquals(Collections.emptyList(), quoted, "patterns with a single quote");
+  }
+
+  @Test
+  void noKeyIsDefinedTwice() {
+    // Properties keeps the last definition without a word, so one reader's text would silently become another's.
+    Map<String, Integer> first = new HashMap<String, Integer>();
+    List<String> twice = new ArrayList<String>();
+    String[] lines = new String(bytes, StandardCharsets.ISO_8859_1).split("\r?\n");
+    boolean continued = false;
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i].trim();
+      boolean comment = !continued && (line.startsWith("#") || line.startsWith("!"));
+      if (!continued && !comment && !line.isEmpty()) {
+        String key = line.split("[=:\\s]", 2)[0];
+        Integer before = first.put(key, i + 1);
+        if (before != null) {
+          twice.add(key + " on lines " + before + " and " + (i + 1));
+        }
+      }
+      int backslashes = 0;
+      while (backslashes < line.length() && line.charAt(line.length() - 1 - backslashes) == '\\') {
+        backslashes++;
+      }
+      continued = !comment && backslashes % 2 == 1;
+    }
+
+    assertEquals(Collections.emptyList(), twice, "keys defined twice in package.properties");
   }
 
   @Test

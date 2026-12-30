@@ -11,3 +11,5 @@ This repository has two licences, by path:
 A file's own SPDX-License-Identifier line wins over its path; REUSE.toml records the rest. Material quoted from
 others keeps its own licence (docs/audit/README.md), as do Gradle's wrapper files (plugin/gradle/wrapper/, plugin/gradlew,
 plugin/gradlew.bat: Apache-2.0, by their authors).
+
+The images in docs/images/ are not under these licences: see LICENSES/LicenseRef-Golden-Renders.txt.

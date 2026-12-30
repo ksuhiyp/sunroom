@@ -66,6 +66,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
+import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.SunroomFolders;
 import sh3dgpu.support.SupportFile;
@@ -81,8 +82,9 @@ import sh3dgpu.support.SupportFile;
  * time; Draft, Standard, High, Custom (a time in minutes, 1 to 120, in a spinner that is on only with Custom) and
  * Ceiling lights; the preview, scaled to fit; Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back
  * to 0), on while a job runs or a finished image is shown (AC-31-2); the status line; the progress bar with the
- * percentage, the elapsed time and the samples; a message (in an error colour for a failure); Render, Stop, Save…, Use
- * SH3D photo… and Close.
+ * percentage, the elapsed time and the samples; a message (in an error colour for a failure); Render, Stop, Save…, Open
+ * in viewer, Use SH3D photo… and Close; and under them, at the line's end, "Rendered with LuxCoreRender", a
+ * {@link CreditLink} to LuxCoreRender's site, always shown (BL-263).
  *
  * <p>The quality starts as the {@link QualityMemory} says: Standard and 20 minutes for a new user, then the last
  * quality and minutes a Render used (BL-031, AC-21-1), kept in a small file of Sunroom's, never in the home.
@@ -105,9 +107,11 @@ import sh3dgpu.support.SupportFile;
  * size and the Proportions list are a {@link PhotoSizeRow}, which the batch window shares; the date and time, the lens
  * and the cameras are the dialog's own. Quality and Ceiling lights are never written. Save… asks for a PNG or JPEG
  * file and writes the renderer's full-size file of the image shown ({@link GpuPhotoController#savedImage},
- * {@link ImageSaver#saveFile}) on a thread of its own, the Brightness row off meanwhile; a failure is shown as a plain
- * message. The preview gives the controller its size, which images are held at (BL-030). Use SH3D
- * photo… opens SH3D's own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second.
+ * {@link ImageSaver#saveFile}) on a thread of its own; Open in viewer (BL-154) writes a temporary copy of the same
+ * image into the job's folder and hands it to the system's viewer, on such a thread too. While either writes, both
+ * buttons and the Brightness row are off; a failure is shown as a plain message. The preview gives the controller its
+ * size, which images are held at (BL-030). Use SH3D photo… opens SH3D's own photo dialog (SunFlow). A {@link Timer}
+ * calls {@link GpuPhotoController#tick()} each second.
  * Closing the dialog (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home
  * closes) closes the controller, which stops a running job (Review Focus 1).
  *
@@ -189,8 +193,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JButton renderButton;
   private final JButton stopButton;
   private final JButton saveButton;
+  private final JButton openButton;
   private final JButton useSh3dPhotoButton;
   private final JButton closeButton;
+  private final CreditLink creditLink;
   /** On the device row, always enabled: the support file is most wanted when the renderer is not there. */
   private final JButton supportButton;
 
@@ -202,8 +208,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private RendererReadiness.Offer offer = RendererReadiness.Offer.NONE;
   /** Whether the controller offers Save (no job runs and there is an image). */
   private boolean saveOffered;
-  /** A save runs on its thread: Save is off until it ends. */
+  /** An image is being saved or opened on its thread: Save, Open in viewer and Brightness are off until it ends. */
   private boolean saving;
+  /** Opens the copy of the image; the system's, or a test's. */
+  private SystemOpener opener = SystemOpener.DESKTOP;
   /** The state {@link #show} was given last, for the support file's lines; null before the first. */
   private ViewState lastState;
   /** Asks where the support zip goes; the production file chooser, or a test's. */
@@ -272,12 +280,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     fitWidest(renderButton, labels, text(Key.RENDER));   // the button keeps its width whatever it shows
     stopButton = new JButton(text(Key.STOP));
     saveButton = new JButton(text(Key.SAVE));
+    openButton = new JButton(text(Key.OPEN_IN_VIEWER));
+    openButton.setToolTipText(text(Key.OPEN_IN_VIEWER_TIP));
     useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
     closeButton = new JButton(text(Key.CLOSE));
+    creditLink = new CreditLink(text(Key.RENDERED_WITH), CreditLink.LUXCORE, SystemOpener.DESKTOP);
     supportButton = new JButton(text(Key.SUPPORT_FILE));
     supportChooser = SupportWindow.fileChooser(labels);
     autoButton = new JButton(text(Key.AUTO));
-    for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton, autoButton}) {
+    for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton, openButton, autoButton}) {
       waiting.setEnabled(false);   // until the controller's first state
     }
     brightness.setEnabled(false);
@@ -344,7 +355,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     renderButton.setToolTipText(state.busyElsewhere() != null ? state.statusLine() : null);
     stopButton.setEnabled(state.stopEnabled());
     saveOffered = state.saveEnabled();
-    saveButton.setEnabled(saveOffered && !saving);
     statusLine.setText(orBlank(state.statusLine()));
     statusLine.setToolTipText(state.statusLine().isEmpty() ? null : state.statusLine());
     int progress = state.progress();
@@ -361,15 +371,27 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     } finally {
       showingBrightness = false;
     }
-    // Off while a save reads final.png: a re-tone could not replace it meanwhile (protocol section 7).
-    brightness.setEnabled(state.exposureEnabled() && !saving);
-    autoButton.setEnabled(state.exposureEnabled() && !saving);
+    enableImageControls();
     brightnessValue.setText(text(Key.BRIGHTNESS_VALUE, signedEv(state.exposureEv())));
     String said = state.message() != null ? state.message() : "";
     if (!said.equals(message.getText())) {   // unlike a label, a text area replaces its text even when it is the same
       message.setText(said);
     }
     message.setForeground(state.error() ? ERROR_COLOR : messageColor);
+  }
+
+  /**
+   * Save, Open in viewer and the Brightness row, as the state shown last offers them: all off while an image is being
+   * saved or opened. Brightness too, because a re-tone could not replace final.png while it is read (protocol section
+   * 7).
+   */
+  private void enableImageControls() {
+    boolean image = !closed && saveOffered && !saving;
+    saveButton.setEnabled(image);
+    openButton.setEnabled(image);
+    boolean exposure = !closed && !saving && lastState != null && lastState.exposureEnabled();
+    brightness.setEnabled(exposure);
+    autoButton.setEnabled(exposure);
   }
 
   /**
@@ -448,12 +470,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(stopButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(saveButton);
+    buttons.add(Box.createHorizontalStrut(GAP));
+    buttons.add(openButton);
     buttons.add(Box.createHorizontalGlue());
     buttons.add(Box.createHorizontalStrut(4 * GAP));
     buttons.add(useSh3dPhotoButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
     addWide(content, 11, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addCredit(content, 12, creditLink);
     return content;
   }
 
@@ -475,6 +500,16 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     }
     button.setText(first);
     button.setPreferredSize(widest);
+  }
+
+  /** A window's credit on its own row under the buttons, at the line's end; the points-of-view window uses it too. */
+  static void addCredit(JPanel content, int y, CreditLink credit) {
+    GridBagConstraints end = new GridBagConstraints();
+    end.gridy = y;
+    end.gridwidth = 2;
+    end.anchor = GridBagConstraints.LINE_END;
+    end.insets = new Insets(GAP, 0, 0, 0);
+    content.add(credit, end);
   }
 
   /** A label in the first column and its component across the rest. */
@@ -602,6 +637,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
     });
     saveButton.addActionListener(event -> chooseAndSave());
+    openButton.addActionListener(event -> openInViewer());
     brightness.addChangeListener(event -> {
       if (controller != null && !showingBrightness) {
         // Each step of a drag goes: the controller sends it to the running job, or re-tones one at a time.
@@ -784,61 +820,95 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   /**
    * Saves the image shown to {@code target} on a thread of its own ({@link ImageSaver} blocks), from the renderer's
-   * full-size file of it ({@link GpuPhotoController#savedImage}, BL-030); a failure is shown as a plain message. Save
-   * and the Brightness row are off meanwhile.
+   * full-size file of it ({@link GpuPhotoController#savedImage}, BL-030); a failure is shown as a plain message. Save,
+   * Open in viewer and the Brightness row are off meanwhile.
    *
    * @return completes when the file is written, or with the failure
    */
   CompletableFuture<Path> saveTo(Path target) {
-    CompletableFuture<Path> saved = new CompletableFuture<Path>();
+    return useImage("Sunroom save", "GPU Photo could not save the image to " + target, (file, panorama) -> {
+      ImageSaver.saveFile(file, target, config, panorama);
+      return target;
+    }, failure -> ImageSaver.outOfMemory(failure) ? text(Key.SAVE_OUT_OF_MEMORY)
+        // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly; Sweet
+        // Home 3D out of memory making a JPEG says to save as PNG (BL-030).
+        : text(Key.SAVE_FAILED, target.toString(), PluginLog.describe(failure)));
+  }
+
+  /**
+   * Opens a copy of the image shown in the system's viewer (BL-154): the copy is written beside the renderer's file
+   * ({@link ViewCopy}) and opened on a thread of its own; a failure is shown as a plain message. Save, Open in viewer
+   * and the Brightness row are off meanwhile.
+   *
+   * @return completes with the copy once the opener has taken it, or with the failure
+   */
+  CompletableFuture<Path> openInViewer() {
+    String homeName = HomeSnapshot.displayName(home.getName());
+    SystemOpener used = opener;
+    return useImage("Sunroom open image", "GPU Photo could not open the image in a viewer", (file, panorama) -> {
+      Path copy = ViewCopy.write(file, homeName, config, panorama);
+      used.open(copy);
+      return copy;
+    }, failure -> failure instanceof UnsupportedOperationException ? text(Key.OPEN_UNSUPPORTED)
+        : text(Key.OPEN_FAILED, PluginLog.describe(failure)));
+  }
+
+  /** What Save… and Open in viewer do with the renderer's file of the image shown, off the event thread. */
+  private interface ImageUse {
+    Path use(Path file, boolean panorama) throws IOException;
+  }
+
+  /**
+   * Runs {@code use} on a daemon thread named {@code threadName}, one at a time: Save, Open in viewer and the
+   * Brightness row are off meanwhile. A failure is logged after {@code couldNot}, and what {@code said} makes of it is
+   * shown. On the event thread.
+   *
+   * @return completes with what {@code use} returned, or with the failure
+   */
+  private CompletableFuture<Path> useImage(String threadName, String couldNot, ImageUse use,
+                                           Function<Throwable, String> said) {
+    CompletableFuture<Path> used = new CompletableFuture<Path>();
     Path file = controller != null ? controller.savedImage() : null;
-    if (file == null) {
-      saved.completeExceptionally(new IllegalStateException("There is no image to save"));
-      return saved;
+    if (file == null || saving) {
+      used.completeExceptionally(new IllegalStateException(
+          file == null ? "There is no image" : "The image is already being saved or opened"));
+      return used;
     }
     boolean panorama = controller.imageIsPanorama();   // the image's own job's lens, read with the image (AC-16-2)
     saving = true;
-    saveButton.setEnabled(false);
-    brightness.setEnabled(false);
-    autoButton.setEnabled(false);
+    enableImageControls();
     Thread thread = new Thread(() -> {
+      Path result = null;
       Throwable failure = null;
       try {
-        ImageSaver.saveFile(file, target, config, panorama);
+        result = use.use(file, panorama);
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
         if (thrown instanceof IOException && !ImageSaver.outOfMemory(thrown)) {   // a full disk: told; one line
-          PluginLog.session().line("GPU Photo could not save the image to " + target + ": "
-              + PluginLog.describe(thrown));
+          PluginLog.session().line(couldNot + ": " + PluginLog.describe(thrown));
         } else {
-          PluginLog.session().failure("GPU Photo could not save the image to " + target, thrown);
+          PluginLog.session().failure(couldNot, thrown);
         }
       }
       Throwable failed = failure;
-      EventQueue.invokeLater(() -> saveEnded(target, failed));
+      EventQueue.invokeLater(() -> imageUsed(failed == null ? null : said.apply(failed)));
       if (failed == null) {
-        saved.complete(target);
+        used.complete(result);
       } else {
-        saved.completeExceptionally(failed);
+        used.completeExceptionally(failed);
       }
-    }, "Sunroom save");
+    }, threadName);
     thread.setDaemon(true);
     thread.start();
-    return saved;
+    return used;
   }
 
-  private void saveEnded(Path target, Throwable failure) {
+  /** The end of {@link #useImage}, on the event thread: the controls come back, then {@code failed} is shown. */
+  private void imageUsed(String failed) {
     saving = false;
-    saveButton.setEnabled(!closed && saveOffered);
-    boolean exposure = !closed && lastState != null && lastState.exposureEnabled();
-    brightness.setEnabled(exposure);
-    autoButton.setEnabled(exposure);
-    if (failure != null) {
-      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly; Sweet
-      // Home 3D out of memory making a JPEG says to save as PNG (BL-030).
-      String said = ImageSaver.outOfMemory(failure) ? text(Key.SAVE_OUT_OF_MEMORY)
-          : text(Key.SAVE_FAILED, target.toString(), PluginLog.describe(failure));
-      JOptionPane.showMessageDialog(closed ? getOwner() : this, said, getTitle(), JOptionPane.ERROR_MESSAGE);
+    enableImageControls();
+    if (failed != null) {
+      JOptionPane.showMessageDialog(closed ? getOwner() : this, failed, getTitle(), JOptionPane.ERROR_MESSAGE);
     }
   }
 
@@ -1059,12 +1129,21 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return saveButton;
   }
 
+  JButton openButton() {
+    return openButton;
+  }
+
   JButton useSh3dPhotoButton() {
     return useSh3dPhotoButton;
   }
 
   JButton closeButton() {
     return closeButton;
+  }
+
+  /** "Rendered with LuxCoreRender", under the buttons. */
+  CreditLink creditLink() {
+    return creditLink;
   }
 
   /** Support file… on the device row. */
@@ -1075,6 +1154,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   /** The open Support file window; null when there is none. */
   SupportWindow supportWindow() {
     return supportWindow != null && supportWindow.isDisplayable() ? supportWindow : null;
+  }
+
+  /** Replaces what Open in viewer and the credit link open with (a test's: no viewer, no browser). */
+  void setOpener(SystemOpener replacement) {
+    opener = Objects.requireNonNull(replacement, "opener");
+    creditLink.setOpener(replacement);
   }
 
   /** Replaces the file chooser the next Support file window asks where to save (a test's: no dialog). */
@@ -1124,8 +1209,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String RENDER = add("render");
     static final String STOP = add("stop");
     static final String SAVE = add("save");
+    static final String OPEN_IN_VIEWER = add("openInViewer");
+    static final String OPEN_IN_VIEWER_TIP = add("openInViewerTip");
+    static final String OPEN_FAILED = add("openInViewerFailed");
+    static final String OPEN_UNSUPPORTED = add("openUnsupported");
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");
     static final String CLOSE = add("close");
+    static final String RENDERED_WITH = add("renderedWith");
     static final String SUPPORT_FILE = add("supportFile");
     static final String SUPPORT_OPEN_FAILED = add("support.openFailed");
     static final String SAVE_TITLE = add("saveTitle");

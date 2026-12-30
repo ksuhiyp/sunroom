@@ -1,13 +1,19 @@
 # GPU Photo user guide
 
-GPU Photo makes photos of your Sweet Home 3D home on your NVIDIA graphics card. This guide is for plugin 0.9.0.
+GPU Photo makes photos of your Sweet Home 3D home on your NVIDIA graphics card. This guide is for plugin 0.9.1.
 For what you need, see the [README](../README.md#what-you-need).
+
+## Get Sweet Home 3D
+
+GPU Photo is a plugin for Sweet Home 3D 7.4 or later. If you do not have it, download it for Windows or Linux from
+Sweet Home 3D's official [download page](https://www.sweethome3d.com/download/) and install it. Then start it once
+before you install the plugin.
 
 ## Install the plugin
 
-1. Download `Sunroom-0.9.0.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0).
+1. Download `Sunroom-0.9.1.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.1).
 2. Open the file with Sweet Home 3D. On Windows, double-click it. In the Linux bundle, run
-   `./SweetHome3D /path/to/Sunroom-0.9.0.sh3p` from Sweet Home 3D's folder.
+   `./SweetHome3D /path/to/Sunroom-0.9.1.sh3p` from Sweet Home 3D's folder.
 3. Sweet Home 3D says that the plug-in was imported. Close it completely and start it again.
 4. Open a home. **GPU Photo…** is now in the **Tools** menu, and in the menu you get by right-clicking the 3D view.
 
@@ -27,6 +33,9 @@ card, then offers **Install renderer…**. Click it.
 The install window downloads the renderer, checks the download, unpacks it and prepares your graphics card. It takes
 about 168 MB to download and 360 MB on disk on Windows, 231 MB and 560 MB on Linux. Preparing takes a few minutes. No
 administrator rights are needed. When it says "The renderer is installed.", close it and click **Render** in GPU Photo. You do not need to restart Sweet Home 3D.
+
+GPU Photo renders on your own computer and sends nothing: not your home, not your images. The only download it starts
+itself is its renderer, from the project's release page on GitHub, when you install it.
 
 The renderer goes here:
 
@@ -53,8 +62,9 @@ Open a home, set up the view in the 3D view as for any photo, and choose **Tools
 your graphics card, its memory and its driver.
 
 **Size, Proportions, Date and time.** Set the width and height in pixels. **Proportions** can be 3D view, Square, 4:3,
-3:2, 16:9, 2:1, 2.40:1 or Free. **Date, time** sets where the sun is. These are the same settings Sweet Home 3D's own
-photo uses: they are kept in your home only when you change them, and you save the home yourself as usual.
+3:2, 16:9, 2:1, 2.40:1 or Free. **Date, time** sets where the sun is, and so whether
+the image is by day, at dusk or at night. These are the same settings Sweet Home 3D's own photo uses: they are kept in
+your home only when you change them, and you save the home yourself as usual.
 
 The lens is the one you choose in Sweet Home 3D's **Create photo** window. Depth of field and Spherical (a 360°
 panorama) are rendered. Fisheye is not: it is rendered with the Default lens.
@@ -65,6 +75,10 @@ panorama) are rendered. Fisheye is not: it is rendered with the Default lens.
 **Ceiling lights.** Adds a light under each visible ceiling, as Sweet Home 3D's photos do. It starts as your home is
 set, and changing it here does not change your home.
 
+**Lamps.** A lamp that is switched on in your home glows in the image: its glass, or a small bulb where the light is
+seen directly, shows its light, while the lamp still lights the room. By day the glowing glass looks evenly lit, and
+an opaque shade stays dark outside. There is nothing to set.
+
 **Render and Stop.** **Render** shows a preview that gets cleaner as it goes. **Stop** ends it early and keeps the image
 made so far, which is grainier than a finished one. A second render of an unchanged home starts much sooner.
 
@@ -73,6 +87,12 @@ back to 0.
 
 **Save…** saves the image as PNG or JPEG. Save the images you want to keep: GPU Photo's own working folders are
 temporary. A Spherical image is tagged as a 360° panorama.
+
+**Open in viewer** opens the image in your computer's image viewer without saving it first. It writes a copy of the
+image as shown, a PNG at full size, into GPU Photo's working folder for that render, under a new name each time you
+click. A Spherical image's copy keeps its 360° tags. The copy is temporary: it is deleted with that folder when GPU
+Photo clears its older working folders. Use **Save…** to keep an image. If no viewer can open the copy, a message
+says so: save the image with **Save…** and open the file yourself.
 
 **Use SH3D photo…** opens Sweet Home 3D's own photo window.
 
@@ -167,7 +187,7 @@ The names of your homes and of other folders are not hidden. A scene or an image
 
 Close Sweet Home 3D, then delete:
 
-1. The plugin file `Sunroom-0.9.0.sh3p` from the plugins folder:
+1. The plugin file `Sunroom-0.9.1.sh3p` from the plugins folder:
    `%APPDATA%\eTeks\Sweet Home 3D\plugins` on Windows, `~/.eteks/sweethome3d/plugins` on Linux.
 2. Sunroom's folder, which holds the renderer, its settings, logs and working files:
    `%LOCALAPPDATA%\Sunroom` on Windows, `~/.local/share/Sunroom` on Linux.

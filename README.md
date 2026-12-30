@@ -1,9 +1,63 @@
 # Sunroom: GPU Photo for Sweet Home 3D
 
-GPU Photo makes photos of your [Sweet Home 3D](https://www.sweethome3d.com) home on your NVIDIA graphics card. It is a
-Sweet Home 3D plugin: you choose a view, a size and a quality, watch the image appear, and save it as PNG or JPEG.
-The rendering is done by a separate program, the renderer, which the plugin downloads and installs for you. It runs
-on your own computer, and your home file is never sent anywhere.
+GPU Photo makes photos of your [Sweet Home 3D](https://www.sweethome3d.com) home on your NVIDIA graphics card.
+
+[![Release](https://img.shields.io/github/v/release/ksuhiyp/sunroom?include_prereleases)](https://github.com/ksuhiyp/sunroom/releases)
+[![Downloads](https://img.shields.io/github/downloads/ksuhiyp/sunroom/total)](https://github.com/ksuhiyp/sunroom/releases)
+[![Issues](https://img.shields.io/github/issues/ksuhiyp/sunroom)](https://github.com/ksuhiyp/sunroom/issues)
+[![Licences](https://img.shields.io/badge/licences-GPL--2.0--or--later%20%7C%20Apache--2.0-blue)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational)](#what-you-need)
+[![Sweet Home 3D](https://img.shields.io/badge/Sweet%20Home%203D-7.4%2B-orange)](https://www.sweethome3d.com/download/)
+[![GPU](https://img.shields.io/badge/GPU-NVIDIA-76B900)](#what-you-need)
+[![Donate](https://img.shields.io/badge/donate-BTCB%20(BEP20)-F7931A)](#support-the-project)
+
+![A living and dining room by day, with a glass wall onto a garden and a pool](docs/images/example7-day.jpg)
+
+*Example 7, one of Sweet Home 3D's example homes, by day.
+Home: [sweethome3d.com](https://www.sweethome3d.com/examples/).*
+
+## Features
+
+GPU Photo is a Sweet Home 3D plugin. You choose a view, a size and a quality, and watch the image appear.
+
+- **Live preview.** The image gets cleaner as it renders. **Stop** ends it early and keeps the image made so far.
+- **Four qualities.** Draft, Standard and High, or Custom: render for the minutes you choose, from 1 to 120.
+- **Brightness after rendering.** Make the image brighter or darker while it renders or after, without rendering
+  again.
+- **Day, dusk or night from your home's date and time**, the same setting Sweet Home 3D's own photo uses.
+- **Lamps that glow.** A lamp that is switched on in your home glows in the image and lights the room.
+- **Depth of field and 360° panoramas**, from the lens you choose in Sweet Home 3D's Create photo window.
+- **One image per saved point of view**, in one batch, each with its own camera, date and time.
+- **Save or view.** Save as PNG or JPEG, or open the image in your image viewer without saving it first.
+- **Its own renderer.** The image is made by a separate program, the renderer. GPU Photo downloads, checks and
+  installs it for you, with no administrator rights.
+- **Everything stays on your computer.** The renderer runs on your own computer, and your home file is never sent
+  anywhere.
+
+On an NVIDIA GeForce RTX 3070 Ti, Example 7 at High quality and 1024 × 1024 pixels took 37.4 seconds from **Render**
+to the finished image (the median of three runs, measured on 22 Dec 2026 with an earlier version of the renderer:
+[record](docs/phase3-log.md#p3-1-preset-timing)).
+
+## Gallery
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/example7-night.jpg" alt="The same living and dining room at night, lit by its lamps"><br>Example 7 by night. Home: <a href="https://www.sweethome3d.com/examples/">sweethome3d.com</a>.</td>
+<td width="50%"><img src="docs/images/example7-dof.jpg" alt="The dining table in front, sharp, and the living room behind it, blurred"><br>Example 7 with the Depth of field lens. Home: <a href="https://www.sweethome3d.com/examples/">sweethome3d.com</a>.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/modern-flat.jpg" alt="A modern flat's living room, dining table and kitchen in one open space"><br>Modern flat. Home: <a href="https://www.sweethome3d.com/gallery/">sweethome3d.com gallery</a>.</td>
+<td width="50%"><img src="docs/images/tiny-flat.jpg" alt="A bed with shelves, a dressing table and a chair in a small flat"><br>Tiny flat in 35 m². Home: <a href="https://www.sweethome3d.com/gallery/">sweethome3d.com gallery</a>.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/alps-hotel.jpg" alt="A wooden hotel with red shutters in the snow, seen from above with its roof off"><br>Alps Hotel, from above. Home: <a href="https://www.sweethome3d.com/gallery/">sweethome3d.com gallery</a>.</td>
+<td width="50%"><img src="docs/images/alps-hotel-dining-room.jpg" alt="A wooden dining room at night, lit by pendant lamps over its tables"><br>Alps Hotel, the dining room at night. Home: <a href="https://www.sweethome3d.com/gallery/">sweethome3d.com gallery</a>.</td>
+</tr>
+</table>
+
+All seven images on this page were rendered with Sunroom at Standard quality, 1024 × 768 pixels. The homes are from
+sweethome3d.com, and the images are shown with eTeks' permission. They are not under this repository's licences: see
+[LICENSES/LicenseRef-Golden-Renders.txt](LICENSES/LicenseRef-Golden-Renders.txt).
 
 ## What you need
 
@@ -15,11 +69,16 @@ on your own computer, and your home file is never sent anywhere.
 
 ## Install
 
-1. Download `Sunroom-0.9.0.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.0).
-2. Open the file with Sweet Home 3D (on Windows, double-click it), then restart Sweet Home 3D.
-3. Open a home and choose **Tools → GPU Photo…**.
-4. Click **Install renderer…** and wait until it says "The renderer is installed."
-5. Click **Render**.
+1. Install Sweet Home 3D 7.4 or later from its [download page](https://www.sweethome3d.com/download/), and start it
+   once.
+2. Download `Sunroom-0.9.1.sh3p` from the [release page](https://github.com/ksuhiyp/sunroom/releases/tag/v0.9.1).
+3. Open the file with Sweet Home 3D (on Windows, double-click it), then restart Sweet Home 3D.
+4. Open a home and choose **Tools → GPU Photo…**.
+5. Click **Install renderer…** and wait until it says "The renderer is installed."
+6. Click **Render**.
+
+Upgrading? First delete the older `Sunroom-….sh3p` from Sweet Home 3D's plugins folder
+(`%APPDATA%\eTeks\Sweet Home 3D\plugins` on Windows, `~/.eteks/sweethome3d/plugins` on Linux).
 
 The [user guide](docs/user-guide.md) has every step, the settings, what each message means, and how to uninstall.
 
@@ -30,6 +89,47 @@ The [user guide](docs/user-guide.md) has every step, the settings, what each mes
 - To keep your support file private, or for anything else, email suhaybapps@gmail.com.
 - In GPU Photo, **Support file…** saves a zip that helps to find the problem. Nothing is sent by itself.
 - Security problems: see [SECURITY.md](SECURITY.md).
+
+## Why this exists
+
+Users have asked for GPU rendering in Sweet Home 3D since at least
+[2011](https://www.sweethome3d.com/support/forum/viewthread_thread,2286), when Emmanuel Puybaret, its creator,
+explained: "Images rendered at the two best quality settings are computed only by the CPU." Feature requests for GPU
+rendering ([2013](https://sourceforge.net/p/sweethome3d/feature-requests/593/)) and for NVIDIA RTX
+([2019](https://sourceforge.net/p/sweethome3d/feature-requests/936/)) are still open.
+
+A [2018 test](https://www.sweethome3d.com/blog/2018/08/24/photo_rendering_engines_performance_test.html) of four other
+engines explains that SunFlow, Sweet Home 3D's excellent engine, is no longer maintained and cannot use the graphics
+card. In it, "Use of the OpenCL API failed in all cases." Puybaret's
+[YafaRay plug-in](https://www.sweethome3d.com/blog/2020/01/31/yafaray_rendering_plug_in.html) followed, and showed
+that a plug-in can bring in an engine not written in Java. In
+[2022](https://www.sweethome3d.com/support/forum/viewthread_thread,11612) he noted that YafaRay "still doesn’t use
+GPU" and invited others: "If you have the capabilities to program a plug-in able to use another rendering engine, feel
+free to contribute". In [2023](https://www.sweethome3d.com/support/forum/viewthread_thread,12635) he wrote: "If it was
+simple, it would have been avalaible for a long time."
+
+Sunroom is an answer to that invitation, made possible by LuxCoreRender's CUDA and
+[OptiX](https://github.com/LuxCoreRender/LuxCore/releases/tag/luxcorerender_v2.5) rendering and a fast denoiser, Intel
+Open Image Denoise.
+
+## Credits
+
+- [LuxCoreRender](https://luxcorerender.org) makes every image. It is a free, open-source, physically based renderer,
+  and GPU Photo's renderer is built on it.
+- [Intel Open Image Denoise](https://www.openimagedenoise.org) removes the grain from the finished image.
+- [Sweet Home 3D](https://www.sweethome3d.com), the free interior design software by Emmanuel Puybaret / eTeks, is
+  what GPU Photo plugs into. GPU Photo takes the home's 3D scene from Sweet Home 3D itself, and the homes in the
+  pictures above come from sweethome3d.com.
+
+Sunroom is an independent project. It is not made or endorsed by LuxCoreRender, Intel or eTeks.
+
+## Support the project
+
+Sunroom is free. If it helps you, you can send BTCB (Bitcoin on BNB Smart Chain, BEP20) to:
+
+    0x2cd3aee006eaa534e5c5b87126903936cbfb51ae
+
+Use the BNB Smart Chain (BEP20) network only. Do not send native Bitcoin (BTC) to this address: it would be lost.
 
 ## Licences
 

@@ -2582,3 +2582,17 @@ Copy-Item -Recurse "\\wsl.localhost\<distro>\home\<user>\backups\sunroom-source-
 Verdict, "Is there a second copy?":
 - a) Yes
 - b) Not yet
+
+### Results
+
+- **Part 1** (30 Dec 2026, Suhayb's account, plugin 0.9.1 from the release page): 1.3 to 1.8 pass. GPU Photo started on
+  the installed renderer 0.15.1 with no download; the credit showed before a render; on a real Draft render of Example 7,
+  **Open in viewer** showed the image in Windows' viewer, and a second click wrote a second copy (`view 1 - …` and
+  `view 2 - …` in the job folder) with no message; the credit opened luxcorerender.org in the browser from GPU Photo and
+  from the points-of-view window. This is also the GPU look that ruling R2 moved out of Task 5.
+- **Part 2** (30 Dec 2026, a new local account `sunroomtest`): 2.3 to 2.6 pass: the guide's install steps as written,
+  the renderer downloaded from the v0.9.1 release and installed with no administrator prompt, an image rendered, saved
+  and opened in the viewer, the support window clear and the account's folder written `~` in `about.txt`. 2.7: the
+  account deleted.
+- **Part 3 and items 4.1 and 4.2:** pending: the Linux machine without an NVIDIA card (R5, R9), Suhayb's look at the
+  public page signed out with the Tiny flat verdict (R8), and the second copy of the source archive.

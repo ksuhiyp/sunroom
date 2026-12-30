@@ -930,6 +930,61 @@ class ComparisonCasesWinTest {
     assertEquals("x-000000000000-1024x768-day-home", plain.referenceName(1024, 768), "Plan 2's names are unchanged");
   }
 
+  /**
+   * {@code candidates()} has, for each README home in order, one case per camera its file saves: its own camera, its
+   * observer camera when it was saved from its top camera, then its stored points of view; {@code cand-<home>-<n>} by
+   * the README's day, the home's own ceiling setting, at 640 x 360 with the package at Draft.
+   */
+  @Test
+  void readme_candidates_are_every_camera_each_home_saves() throws Exception {
+    List<Case> candidates = ComparisonCases.candidates(GOLDEN);
+    List<String> expected = new ArrayList<String>();
+    List<String> labels = new ArrayList<String>();
+    for (Case readme : ComparisonCases.readme(GOLDEN)) {
+      if (readme.isNight()) {
+        continue;
+      }
+      String home = readme.id().replaceAll("^readme-|-day$", "");
+      Home read = new HomeFileRecorder(0, false, null, false, true).readHome(readme.homeFile().toString());
+      List<String> saved = ComparisonCases.savedCameraLabels(read);
+      assertEquals(ComparisonCases.SavedCamera.HOME_CAMERA, saved.get(0), home + ": its own camera first");
+      assertEquals(read.getCamera() != read.getObserverCamera(),
+          saved.contains(ComparisonCases.SavedCamera.OBSERVER_CAMERA),
+          home + ": its observer camera when saved from the top");
+      assertEquals(read.getStoredCameras().size(), saved.size() - (saved.contains("observer camera") ? 2 : 1),
+          home + ": every stored point of view");
+      for (int n = 1; n <= saved.size(); n++) {
+        expected.add("cand-" + home + "-" + n);
+      }
+      labels.addAll(saved);
+    }
+    List<String> ids = new ArrayList<String>();
+    List<String> found = new ArrayList<String>();
+    for (Case candidate : candidates) {
+      ids.add(candidate.id());
+      found.add(candidate.savedCamera().label());
+      assertEquals(ComparisonCases.DAYLIGHT, candidate.variant(), candidate.id());
+      assertNull(candidate.ceilingLights(), candidate.id());
+      assertArrayEquals(new int[] {640, 360}, candidate.size(), candidate.id());
+      assertEquals("draft", candidate.preset(), candidate.id());
+    }
+    assertEquals(expected, ids, "the candidates, in order");
+    assertEquals(labels, found, "each candidate's camera");
+  }
+
+  /** The labels of a home's saved cameras: its own, its observer camera when saved from the top, its stored views. */
+  @Test
+  void readme_saved_camera_labels_in_order() throws Exception {
+    List<String> observer = WinTestKit.onEdt(() -> ComparisonCases.savedCameraLabels(homeWithPointsOfView()));
+    assertEquals(Arrays.asList("home camera", "Kitchen", "Garden", "Aerial"), observer);
+    List<String> top = WinTestKit.onEdt(() -> {
+      Home home = homeWithPointsOfView();
+      home.setCamera(home.getTopCamera());
+      return ComparisonCases.savedCameraLabels(home);
+    });
+    assertEquals(Arrays.asList("home camera", "observer camera", "Kitchen", "Garden", "Aerial"), top);
+  }
+
   /** {@link #homeWithPointsOfView}'s clone with the stored camera {@code label} applied by a README-style case. */
   private static Object[] applySaved(String label, String variant, Boolean ceiling) throws Exception {
     Case saved = Case.atSavedCamera("readme-x-" + variant, Paths.get("x.sh3d"), NO_HASH, variant, ceiling,

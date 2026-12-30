@@ -108,6 +108,11 @@ import sh3dgpu.exporter.PackageCheck;
  * every case, cached by its reference name, and no YafaRay ({@code yafarayNote} {@link #README_NOTE}). Such a case's
  * {@code case.json} has a {@code camera} block: the saved camera's label, its kind, place, angles and lens, its own
  * time and the time rendered, which rule gave it and the sun's elevation then.
+ *
+ * <p>With {@code -Dsunroom.compare.readme=candidates} the cases are {@link ComparisonCases#candidates}: for each README
+ * home one case for each camera its file saves, at 640 x 360 with the package at preset {@code draft}, exported with no
+ * SunFlow and no YafaRay render ({@code sunflowNote} and {@code yafarayNote} say {@link #CANDIDATE_NOTE}), each with its
+ * {@code camera} block, so that Suhayb can pick the README's camera of each home from their Draft renders.
  */
 @Tag("slow")
 class ComparisonWinTest {
@@ -123,9 +128,14 @@ class ComparisonWinTest {
   /** {@code true}: the review homes (BL-135), exported with no reference render. */
   private static final String REVIEW_PROPERTY = "sunroom.compare.review";
   static final String REVIEW_NOTE = "review home: no reference (sunroom.compare.review)";
-  /** {@code true}: the README's comparison ({@link ComparisonCases#readme}). */
+  /**
+   * {@code true}: the README's comparison ({@link ComparisonCases#readme}); {@code candidates}: the candidate views its
+   * cameras are picked from ({@link ComparisonCases#candidates}).
+   */
   private static final String README_PROPERTY = "sunroom.compare.readme";
+  private static final String README_CANDIDATES = "candidates";
   static final String README_NOTE = "README case: no YafaRay reference (sunroom.compare.readme)";
+  static final String CANDIDATE_NOTE = "point-of-view candidate: no reference (sunroom.compare.readme=candidates)";
   /**
    * {@code KEY=VALUE[,KEY=VALUE...]} (ASCII): tunables of {@code config/tunables.json}, such as {@code roughnessFloor=0},
    * that the exporter runs with at these values instead of the packed ones, for a package that shows a setting at its
@@ -171,16 +181,32 @@ class ComparisonWinTest {
   }
 
   /**
-   * Whether this run is of the README's comparison ({@code -Dsunroom.compare.readme=true}): no YafaRay.
+   * {@code -Dsunroom.compare.readme}: {@code true}, {@code candidates}, or null without it.
    *
-   * @throws IllegalArgumentException for another value than {@code true} or none, so a mistyped one is not read as false
+   * @throws IllegalArgumentException for another value, so a mistyped one is not read as no README run
    */
-  static boolean readme() {
+  static String readmeMode() {
     String mode = System.getProperty(README_PROPERTY, "").trim();
-    if (!mode.isEmpty() && !"true".equals(mode)) {
-      throw new IllegalArgumentException(README_PROPERTY + "=" + mode + ": the value is true");
+    if (mode.isEmpty()) {
+      return null;
     }
-    return "true".equals(mode);
+    if (!"true".equals(mode) && !README_CANDIDATES.equals(mode)) {
+      throw new IllegalArgumentException(README_PROPERTY + "=" + mode + ": the value is true or " + README_CANDIDATES);
+    }
+    return mode;
+  }
+
+  /** Whether this run is of the README's comparison ({@code -Dsunroom.compare.readme=true}): no YafaRay. */
+  static boolean readme() {
+    return "true".equals(readmeMode());
+  }
+
+  /**
+   * Whether this run is of the README's candidate views ({@code -Dsunroom.compare.readme=candidates}): no reference is
+   * rendered.
+   */
+  static boolean candidates() {
+    return README_CANDIDATES.equals(readmeMode());
   }
 
   /**
@@ -249,7 +275,7 @@ class ComparisonWinTest {
         sets.add(property);
       }
     }
-    if (readme()) {
+    if (readmeMode() != null) {
       sets.add(README_PROPERTY);
     }
     if (sets.size() > 1) {
@@ -259,7 +285,8 @@ class ComparisonWinTest {
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
         ? ComparisonCases.calibration(compareRoot().resolve("calib"), GOLDEN)
         : review() ? ComparisonCases.review(GOLDEN)
-        : readme() ? ComparisonCases.readme(GOLDEN) : ComparisonCases.all(GOLDEN);
+        : readme() ? ComparisonCases.readme(GOLDEN)
+        : candidates() ? ComparisonCases.candidates(GOLDEN) : ComparisonCases.all(GOLDEN);
     String wanted = System.getProperty(CASES_PROPERTY, "").trim();
     if (wanted.isEmpty()) {
       return all;
@@ -298,23 +325,23 @@ class ComparisonWinTest {
     assertEquals(comparison.id(), written.path("id").asText());
     assertEquals(comparison.ceiling(), written.path("ceiling").asText());
     if (run.png == null) {
-      assertTrue(review() || noSunflow(comparison.id()),
-          comparison.id() + ": only a noSunflow or a review case has no SunFlow image");
+      assertTrue(review() || candidates() || noSunflow(comparison.id()),
+          comparison.id() + ": only a noSunflow, a review or a candidate case has no SunFlow image");
       assertTrue(written.path("sunflowPng").isNull(), comparison.id() + ": no sunflowPng");
-      assertEquals(review() ? REVIEW_NOTE : NO_SUNFLOW_NOTE, written.path("sunflowNote").asText(),
-          comparison.id() + ": sunflowNote");
+      assertEquals(review() ? REVIEW_NOTE : candidates() ? CANDIDATE_NOTE : NO_SUNFLOW_NOTE,
+          written.path("sunflowNote").asText(), comparison.id() + ": sunflowNote");
     } else {
-      assertFalse(review(), comparison.id() + ": a review case renders no SunFlow reference");
+      assertFalse(review() || candidates(), comparison.id() + ": a review or candidate case renders no SunFlow reference");
       assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
       assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
     }
     assertTrue(written.has("yafarayPng") && written.has("yafarayNote"), "case.json says YafaRay's image or why not");
     assertTrue(written.path("yafarayPng").isNull() != written.path("yafarayNote").isNull(),
         comparison.id() + ": either YafaRay's image or why not, " + written);
-    if (review() || readme()) {
+    if (review() || readme() || candidates()) {
       assertTrue(written.path("yafarayPng").isNull(),
-          comparison.id() + ": a review or README case renders no YafaRay reference");
-      assertEquals(review() ? REVIEW_NOTE : README_NOTE, written.path("yafarayNote").asText(),
+          comparison.id() + ": a review, README or candidate case renders no YafaRay reference");
+      assertEquals(review() ? REVIEW_NOTE : readme() ? README_NOTE : CANDIDATE_NOTE, written.path("yafarayNote").asText(),
           comparison.id() + ": yafarayNote");
     }
     assertEquals(!exportOverrides().isEmpty(), written.has(EXPORT_OVERRIDES_FIELD),
@@ -491,14 +518,15 @@ class ComparisonWinTest {
           + shot.lensName());
     }
     Reference sunflow = review() ? new Reference(null, null, false, 0, REVIEW_NOTE)
+        : candidates() ? new Reference(null, null, false, 0, CANDIDATE_NOTE)
         : noSunflow(comparison.id()) ? new Reference(null, null, false, 0, NO_SUNFLOW_NOTE)
         : reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
     // YafaRay never fails a case (spec §5.5): what stops it becomes case.json's yafarayNote
     Reference yafaray;
     if (review()) {
       yafaray = new Reference(null, null, false, 0, REVIEW_NOTE);
-    } else if (readme()) {
-      yafaray = new Reference(null, null, false, 0, README_NOTE);
+    } else if (readme() || candidates()) {
+      yafaray = new Reference(null, null, false, 0, readme() ? README_NOTE : CANDIDATE_NOTE);
     } else {
       try {
         yafaray = reference(Engine.YAFARAY, comparison, clone, shape, shot, file, sha256);

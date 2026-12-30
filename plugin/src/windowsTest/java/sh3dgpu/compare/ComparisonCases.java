@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.compare;
 
+import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.model.RecorderException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -46,8 +48,8 @@ import sh3dgpu.exporter.PackageCheck;
  * Example7 through SH3D's Depth of field lens ({@link #EXAMPLE7_DOF}) and as a Spherical panorama
  * ({@link #EXAMPLE7_PANORAMA}). A variant or a view changes the snapshot clone only, never the home or its file.
  * {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}), {@link #review}
- * the review homes, and {@link #readme} the README's comparison of SunFlow and Sunroom (four gallery homes from one
- * saved camera each, by day and by night).
+ * the review homes, and {@link #readme} and {@link #candidates} the README's comparison of SunFlow and Sunroom (four
+ * gallery homes from one saved camera each, by day and by night) and the candidate views it is picked from.
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
  */
@@ -94,15 +96,21 @@ public final class ComparisonCases {
   /** The README comparison's image, for SunFlow and the GPU alike: 16:9 (Suhayb, 30 Dec 2026). */
   public static final int README_WIDTH = 1280;
   public static final int README_HEIGHT = 720;
-  /** The quality presets of the packages: the comparison's and the README's (High). */
+  /** A candidate view's preview ({@link #candidates}): the README's 16:9 at half its size. */
+  public static final int CANDIDATE_WIDTH = 640;
+  public static final int CANDIDATE_HEIGHT = 360;
+  /** The quality presets of the packages: the comparison's, the README's (High) and the candidates' (Draft). */
   public static final String PRESET_STANDARD = "standard";
   static final String PRESET_HIGH = "high";
+  static final String PRESET_DRAFT = "draft";
   /** The ids of the README cases start so, then the home and {@code -day} or {@code -night}. */
   static final String README_PREFIX = "readme-";
+  /** The ids of the candidate views start so, then the home and the candidate's number. */
+  static final String CANDIDATE_PREFIX = "cand-";
   /**
    * The README comparison's homes, in order, each with the saved camera its two images are taken from
    * ({@link SavedCamera}: a stored point of view's name, {@link SavedCamera#HOME_CAMERA} or
-   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among candidate views; null until then,
+   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates}; null until then,
    * and a README case of a home with no camera fails when it is run, saying so ({@link Case#applyTo}).
    */
   static final Map<String, String> README_CAMERAS;
@@ -876,6 +884,53 @@ public final class ComparisonCases {
           Boolean.TRUE, camera, README_WIDTH, README_HEIGHT, PRESET_HIGH));
     }
     return cases;
+  }
+
+  /**
+   * The candidate views the README's cameras are picked from ({@code -Dsunroom.compare.readme=candidates}): for each home
+   * of {@link #README_CAMERAS}, in its order, one case for each camera its file saves ({@link #savedCameraLabels}):
+   * {@code cand-<home>-<n>}, n from 1 in that order, by the README's day ({@link #DAYLIGHT}) with the home's own ceiling
+   * setting, at {@link #CANDIDATE_WIDTH} x {@link #CANDIDATE_HEIGHT}, the package at {@link #PRESET_DRAFT}. Reads each
+   * home (SH3D's {@code HomeFileRecorder}, as ComparisonWinTest does) to list its cameras.
+   *
+   * @param goldenDir sunroom.golden, as for {@link #all}
+   * @throws IllegalStateException if a list is malformed or a README home is not listed
+   * @throws IOException if a home cannot be read
+   */
+  public static List<Case> candidates(Path goldenDir) throws IOException {
+    List<JsonNode> golden = entries(goldenDir.resolve(SCENE_LIST));
+    List<Case> cases = new ArrayList<Case>();
+    for (String home : README_CAMERAS.keySet()) {
+      Case saved = day(goldenDir, entry(golden, home));
+      Home read;
+      try {
+        read = new HomeFileRecorder(0, false, null, false, true).readHome(saved.homeFile().toString());
+      } catch (RecorderException error) {
+        throw new IOException(saved.homeFile() + " cannot be read: " + error.getMessage(), error);
+      }
+      int n = 0;
+      for (String label : savedCameraLabels(read)) {
+        cases.add(Case.atSavedCamera(CANDIDATE_PREFIX + home + "-" + (++n), saved.homeFile(), saved.sha256(), DAYLIGHT,
+            null, new SavedCamera(label), CANDIDATE_WIDTH, CANDIDATE_HEIGHT, PRESET_DRAFT));
+      }
+    }
+    return cases;
+  }
+
+  /**
+   * The labels of the cameras {@code home}'s file saves, in the candidates' order ({@link SavedCamera}): the home's own
+   * camera ({@link SavedCamera#HOME_CAMERA}), then its observer camera ({@link SavedCamera#OBSERVER_CAMERA}) when the
+   * home was saved from its top camera, then each stored point of view's name, in the home's order (SH3D puts the last
+   * stored or visited first, HomeController3D.java:208-255).
+   */
+  static List<String> savedCameraLabels(Home home) {
+    List<String> labels = new ArrayList<String>();
+    labels.add(SavedCamera.HOME_CAMERA);
+    if (home.getCamera() != home.getObserverCamera()) {
+      labels.add(SavedCamera.OBSERVER_CAMERA);
+    }
+    labels.addAll(SavedCamera.storedNames(home));
+    return labels;
   }
 
   /** Whether a list entry is a review home ({@code "review": true}), which {@link #all} leaves out. */

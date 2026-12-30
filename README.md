@@ -25,6 +25,7 @@ GPU Photo is a Sweet Home 3D plugin. You choose a view, a size and a quality, an
 - **Brightness after rendering.** Make the image brighter or darker while it renders or after, without rendering
   again.
 - **Day or night from your home's date and time**, the same setting Sweet Home 3D's own photo uses.
+- **Lamps that glow.** A lamp that is switched on in your home glows in the image and lights the room.
 - **Depth of field and 360° panoramas**, from the lens you choose in Sweet Home 3D's Create photo window.
 - **One image per saved point of view**, in one batch, each with its own camera, date and time.
 - **Save or view.** Save as PNG or JPEG, or open the image in your image viewer without saving it first.

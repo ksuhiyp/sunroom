@@ -71,6 +71,10 @@ panorama) are rendered. Fisheye is not: it is rendered with the Default lens.
 **Ceiling lights.** Adds a light under each visible ceiling, as Sweet Home 3D's photos do. It starts as your home is
 set, and changing it here does not change your home.
 
+**Lamps.** A lamp that is switched on in your home glows in the image: its glass, or a small bulb where the light is
+seen directly, shows its light, while the room is lit as before. By day the glowing glass looks evenly lit, and an
+opaque shade stays dark outside. There is nothing to set.
+
 **Render and Stop.** **Render** shows a preview that gets cleaner as it goes. **Stop** ends it early and keeps the image
 made so far, which is grainier than a finished one. A second render of an unchanged home starts much sooner.
 

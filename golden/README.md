@@ -27,9 +27,9 @@ reference: `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.co
 (`ComparisonCases.review()`: twelve cases, `bedroom`, `bedroom-night`, `bedroom-view2`,
 `bedroom-view2-night`, and the same four for the other two).
 
-`georgia` (Villas, by @AeowynFraser) joined on 30 Dec 2026 for the README's comparison of SunFlow and Sunroom, with
+`georgia` (Villas, by @AeowynFraser) joined on 30 Dec 2026 for the README's comparison of YafaRay and Sunroom, with
 `factory-house`, `modern-flat` and `modern-office`: never in `ComparisonCases.all()` either, each home by day and by
-night from one saved camera at 1280 × 720 (`ComparisonCases.readme()`, `README_CAMERAS`):
+night from one saved camera at 960 × 540 (`ComparisonCases.readme()`, `README_CAMERAS`):
 `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.compare.readme=true`. The cameras are picked
 from Draft previews of every camera each home saves (`ComparisonCases.candidates()`, 640 × 360, no reference):
 `-Dsunroom.compare.readme=candidates`, then `compare.py --preset draft`.

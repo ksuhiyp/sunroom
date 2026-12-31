@@ -1,4 +1,5 @@
-Renders made by Suhayb with Sunroom of homes from sweethome3d.com.
+Renders made by Suhayb with Sunroom, and in docs/images/compare/ also with Sweet Home 3D's bundled YafaRay
+renderer beside Sunroom, of homes from sweethome3d.com.
 The homes are © their authors and Space Mushrooms, all rights reserved.
 
 The images are published with eTeks' permission of 25 December 2026, which covers the homes by community

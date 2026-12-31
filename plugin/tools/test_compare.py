@@ -234,6 +234,23 @@ def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):
     assert fixed.shape == sunflow.shape and abs(int(fixed.astype(int).mean()) - int(sunflow.astype(int).mean())) <= 3
 
 
+def test_UC_31_the_report_records_the_renderers_samples_times_device_and_wall_time(tmp_path, monkeypatch):
+    package = write_package(tmp_path / "in" / "c1", "c1")
+    clock = iter([10.0, 14.25])
+    monkeypatch.setattr(compare.time, "perf_counter", lambda: next(clock))
+    times = {"load_s": 1.0, "render_s": 3.0, "denoise_s": 0.5}
+
+    def render(source: Path, folder: Path) -> dict:
+        from sunroom_render.linear_image import LinearImage
+        LinearImage(np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32), None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"samples": 128, "times": times, "deviceName": "a GPU", "notes": []}
+
+    report = compare.compare_case(compare.Case("c1", package, tmp_path / "no.png", {}), tmp_path / "run", render)
+    assert report["samples"] == 128 and report["times"] == times
+    assert report["deviceName"] == "a GPU" and report["wall_s"] == 4.25
+
+
 def test_UC_31_a_job_without_final_npz_says_the_renderer_is_too_old(tmp_path):
     Image.fromarray(sunflow_image()).save(tmp_path / "sf.png")
     package = write_package(tmp_path / "in" / "c1", "c1")

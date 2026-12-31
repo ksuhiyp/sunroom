@@ -19,7 +19,8 @@
 - ``gpu-auto.png``: the renderer's own ``final.png`` (its automatic exposure).
 
 The run folder gets ``index.html`` (the three images side by side per case, with the numbers) and ``report.json``:
-``{"run", "preset", "cases": {<id>: {"matchedEV", "patchRatios", "logAverageLuminance", "render_s", "notes"}}}``, after
+``{"run", "preset", "cases": {<id>: {"matchedEV", "patchRatios", "logAverageLuminance", "render_s", "samples", "times",
+"deviceName", "wall_s", "notes"}}}``, after
 every case, so a stopped run keeps what it has. ``matchedEV`` and ``patchRatios`` are None, and ``notes`` says why,
 for a case that could not be compared. ``logAverageLuminance`` is the L̄ of the renderer's automatic exposure,
 ``sunroom_render.tone.log_average_luminance`` of the GPU radiance with the tunables of ``config/tunables.json``
@@ -272,7 +273,7 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     gpu-fixed.png, and the note `no reference: <why>`; it fails only when its GPU render fails (`case_failed`)."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": [],
-              "noGlow": None, "homeSha256": case.info.get("homeSha256")}  # the gate's previous-run check reads it
+              "samples": None, "times": None, "deviceName": None, "wall_s": None, "noGlow": None, "homeSha256": case.info.get("homeSha256")}  # the gate's previous-run check reads it
     notes = report["notes"]
     folder.mkdir(parents=True, exist_ok=True)
     if case.sunflow_png is None or not case.sunflow_png.is_file():
@@ -289,7 +290,12 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     gpu = folder / "gpu"
     gpu.mkdir(exist_ok=True)
     try:
+        start = time.perf_counter()
         done = render(case.package, gpu)
+        report["wall_s"] = round(time.perf_counter() - start, 3)  # the whole render call: load, render, denoise, write
+        report["samples"] = done.get("samples")
+        report["times"] = done["times"]
+        report["deviceName"] = done.get("deviceName")
         report["render_s"] = done["times"]["render_s"]
         notes += done["notes"]
         shutil.copyfile(gpu / "final.png", folder / "gpu-auto.png")

@@ -60,12 +60,14 @@ import sh3dgpu.exporter.PackageCheck;
  * then, from the clone:
  * <ul>
  *   <li>the SunFlow reference, unless it is cached: {@code <sunroom.compare>/sunflow/<name>.png} and a {@code .json}
- *       beside it (home, SHA-256, camera, lens, time, ceiling, seconds), {@code <name>} being
- *       {@link Case#referenceName}. Both files present is a cache hit, and nothing is rendered: delete them (or the
- *       whole {@code sunflow} folder) to render again;</li>
+ *       beside it (home, SHA-256, camera, lens, time, ceiling, seconds, quality, samplesPerPixel, threads),
+ *       {@code <name>} being {@link Case#referenceName}. {@code samplesPerPixel} is SH3D's configured anti-aliasing
+ *       minimum for the lens (0 meaning anti-aliasing off), not a count of samples taken, and null for SunFlow;
+ *       {@code threads} is the machine's. Both files present is a cache hit, and nothing is rendered: delete them (or
+ *       the whole {@code sunflow} folder) to render again;</li>
  *   <li>YafaRay's reference the same way under {@code <sunroom.compare>/yafaray/} (Plan 3, spec §5.5; comparison only):
  *       {@code case.json} names it as {@code yafarayPng}, or says in {@code yafarayNote} why YafaRay could not render
- *       the case, which never fails it;</li>
+ *       the case, which never fails it, except a README case;</li>
  *   <li>the GPU package in {@code sunroom.out/compare/<id>/} ({@code scene.glb}, {@code scene.sh3d_render.json}:
  *       preset {@code standard}, {@code imagePipeline.tonemap} {@code "auto"}), with {@code case.json} beside it, which
  *       names the case's SunFlow reference by absolute path for tools/compare.py (ruling R1).</li>
@@ -369,8 +371,13 @@ class ComparisonWinTest {
       assertEquals(review() ? REVIEW_NOTE : CANDIDATE_NOTE, written.path("yafarayNote").asText(),
           comparison.id() + ": yafarayNote");
     } else if (readme()) {
-      assertTrue(Files.isRegularFile(Paths.get(written.path("yafarayPng").asText())),
-          comparison.id() + ": a README case has YafaRay's image");
+      Path yafarayPng = Paths.get(written.path("yafarayPng").asText());
+      assertTrue(Files.isRegularFile(yafarayPng), comparison.id() + ": a README case has YafaRay's image");
+      BufferedImage yafaray = ImageIO.read(yafarayPng.toFile());
+      assertNotNull(yafaray, yafarayPng + " is a PNG");
+      assertEquals(run.shape[0] + " x " + run.shape[1], yafaray.getWidth() + " x " + yafaray.getHeight(),
+          comparison.id() + ": the YafaRay image has the case's size");
+      assertTrue(brightestChannel(yafaray) > 0, comparison.id() + ": the YafaRay image is not black");
     }
     assertEquals(written.path("yafarayPng").isNull(), written.path("yafarayJson").isNull(),
         comparison.id() + ": case.json names YafaRay's facts with its image");

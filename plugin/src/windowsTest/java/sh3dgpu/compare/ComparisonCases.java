@@ -259,7 +259,7 @@ public final class ComparisonCases {
      *
      * @param camera the saved camera, whose label may be null for a README home not chosen yet: such a case fails
      *     when it is applied, saying so
-     * @param width the image's width, for SunFlow and the GPU package alike, whatever the camera's lens
+     * @param width the image's width, for the reference image and the GPU package alike, whatever the camera's lens
      * @param height its height
      * @param preset the GPU package's quality preset
      */

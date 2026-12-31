@@ -273,7 +273,8 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     gpu-fixed.png, and the note `no reference: <why>`; it fails only when its GPU render fails (`case_failed`)."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": [],
-              "samples": None, "times": None, "deviceName": None, "wall_s": None, "noGlow": None, "homeSha256": case.info.get("homeSha256")}  # the gate's previous-run check reads it
+              "samples": None, "times": None, "deviceName": None, "wall_s": None, "noGlow": None,
+              "homeSha256": case.info.get("homeSha256")}  # the gate's previous-run check reads it
     notes = report["notes"]
     folder.mkdir(parents=True, exist_ok=True)
     if case.sunflow_png is None or not case.sunflow_png.is_file():

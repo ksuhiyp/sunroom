@@ -107,7 +107,7 @@ import sh3dgpu.exporter.PackageCheck;
  * {@code case.json} also has a {@code view} block: the rule, the room and the camera it chose.
  *
  * <p>With {@code -Dsunroom.compare.readme=true} the cases are {@link ComparisonCases#readme}: the README's comparison of
- * YafaRay and Sunroom, four gallery homes from one saved camera each, by day and by night, at 960 x 540 for both engines
+ * YafaRay and Sunroom, four gallery homes from one saved camera each, by day and by night, at 1920 x 1080 for both engines
  * (the case's {@link Case#size}, not its lens's shape). {@code -Dsunroom.compare.readme.quality} picks the pass:
  * {@code high} (the default) is the package at preset {@code high} and YafaRay at {@code HIGH}; {@code low}, for
  * checking the views quickly, the package at preset {@code draft} and YafaRay at {@code LOW}; any other value fails the

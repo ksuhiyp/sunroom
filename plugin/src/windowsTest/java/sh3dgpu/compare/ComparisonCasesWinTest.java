@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.j3d.AbstractPhotoRenderer;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.CatalogDoorOrWindow;
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
@@ -813,11 +814,11 @@ class ComparisonCasesWinTest {
 
   /**
    * {@code readme()} is the README comparison's four homes, in order, each by day ({@link ComparisonCases#DAYLIGHT}, the
-   * home's own ceiling setting) and by night (the ceiling light on), at 640 x 360 with the package at High, from the
+   * home's own ceiling setting) and by night (the ceiling light on), at 960 x 540 with the package at High, from the
    * saved camera of {@code README_CAMERAS}; none of them is in {@code all()}.
    */
   @Test
-  void readme_cases_are_four_homes_by_day_and_by_night_at_640_x_360() throws Exception {
+  void readme_cases_are_four_homes_by_day_and_by_night_at_960_x_540() throws Exception {
     List<String> homes = Arrays.asList("factory-house", "georgia", "modern-flat", "modern-office");
     assertEquals(homes, new ArrayList<String>(ComparisonCases.README_CAMERAS.keySet()), "the README's homes, in order");
     List<String> expected = new ArrayList<String>();
@@ -847,8 +848,9 @@ class ComparisonCasesWinTest {
       assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAYLIGHT, comparison.variant(), comparison.id());
       assertEquals(night ? Boolean.TRUE : null, comparison.ceilingLights(),
           comparison.id() + ": the ceiling light on at night, the home's own setting by day");
-      assertArrayEquals(new int[] {640, 360}, comparison.size(), comparison.id());
+      assertArrayEquals(new int[] {960, 540}, comparison.size(), comparison.id());
       assertEquals("high", comparison.preset(), comparison.id());
+      assertEquals(AbstractPhotoRenderer.Quality.HIGH, comparison.referenceQuality(), comparison.id());
       assertNotNull(comparison.savedCamera(), comparison.id());
       assertEquals(ComparisonCases.README_CAMERAS.get(home), comparison.savedCamera().label(), comparison.id());
       assertNull(comparison.view(), comparison.id());
@@ -860,6 +862,50 @@ class ComparisonCasesWinTest {
       assertEquals("standard", comparison.preset(), comparison.id() + ": the pack keeps preset standard");
       assertNull(comparison.savedCamera(), comparison.id());
     }
+  }
+
+  /** The quick pass has the same ids, the package at Draft, YafaRay at LOW and reference names of its own. */
+  @Test
+  void readme_low_cases_are_draft_and_low_with_their_own_reference_names() throws Exception {
+    List<Case> high = ComparisonCases.readme(GOLDEN);
+    List<Case> low = ComparisonCases.readme(GOLDEN, true);
+    assertEquals(high.size(), low.size());
+    for (int i = 0; i < low.size(); i++) {
+      Case quick = low.get(i);
+      Case full = high.get(i);
+      assertEquals(full.id(), quick.id());
+      assertEquals("draft", quick.preset(), quick.id());
+      assertEquals(AbstractPhotoRenderer.Quality.LOW, quick.referenceQuality(), quick.id());
+      assertArrayEquals(full.size(), quick.size(), quick.id());
+      assertEquals(full.referenceName(960, 540) + "-qlow", quick.referenceName(960, 540), quick.id());
+    }
+  }
+
+  /** {@code -Dsunroom.compare.readme.quality}: high by default, low, and nothing else. */
+  @Test
+  void readme_quality_is_high_or_low_and_refuses_another_value() {
+    assertFalse(ComparisonWinTest.readmeLow(null));
+    assertFalse(ComparisonWinTest.readmeLow("high"));
+    assertTrue(ComparisonWinTest.readmeLow("low"));
+    String message = assertThrows(IllegalArgumentException.class, () -> ComparisonWinTest.readmeLow("medium"))
+        .getMessage();
+    assertTrue(message.contains("sunroom.compare.readme.quality") && message.contains("high") && message.contains("low"),
+        message);
+  }
+
+  /** YafaRay's configured samples go by the lens: the Depth of field lens has its own. SunFlow has none recorded. */
+  @Test
+  void reference_samples_per_pixel_follow_the_quality_and_the_lens() {
+    assertEquals(Integer.valueOf(8), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.PINHOLE));
+    assertEquals(Integer.valueOf(0), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.LOW, Camera.Lens.PINHOLE));
+    assertEquals(Integer.valueOf(16), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.NORMAL));
+    assertEquals(Integer.valueOf(2), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.LOW, Camera.Lens.NORMAL));
+    assertNull(ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.SUNFLOW,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.PINHOLE));
   }
 
   /** A README case of a home with no camera chosen fails when applied, naming the table and the home's points of view. */

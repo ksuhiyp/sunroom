@@ -3,6 +3,7 @@
 package sh3dgpu.compare;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.j3d.AbstractPhotoRenderer;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
@@ -48,7 +49,7 @@ import sh3dgpu.exporter.PackageCheck;
  * Example7 through SH3D's Depth of field lens ({@link #EXAMPLE7_DOF}) and as a Spherical panorama
  * ({@link #EXAMPLE7_PANORAMA}). A variant or a view changes the snapshot clone only, never the home or its file.
  * {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}), {@link #review}
- * the review homes, and {@link #readme} and {@link #candidates} the README's comparison of SunFlow and Sunroom (four
+ * the review homes, and {@link #readme} and {@link #candidates} the README's comparison of YafaRay and Sunroom (four
  * gallery homes from one saved camera each, by day and by night) and the candidate views it is picked from.
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
@@ -94,13 +95,12 @@ public final class ComparisonCases {
   /** The hour {@link #DAYLIGHT} sets, on the camera's own date, when the sun is lower than that at the camera's time. */
   static final int README_DAY_FALLBACK_HOUR = 14;
   /**
-   * The README comparison's image, for SunFlow and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), at 640 x 360 since
-   * 31 Dec 2026 (Suhayb: half of the 1280 x 720 first chosen, whose SunFlow images ran for hours on the flat and the
-   * office).
+   * The README comparison's image, for YafaRay and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), at 960 x 540 since
+   * 31 Dec 2026 (Suhayb: half of Full HD; it was 1280 x 720, then 640 x 360 the same day).
    */
-  public static final int README_WIDTH = 640;
-  public static final int README_HEIGHT = 360;
-  /** A candidate view's preview ({@link #candidates}): 16:9 at 640 x 360, the README's size since 31 Dec 2026. */
+  public static final int README_WIDTH = 960;
+  public static final int README_HEIGHT = 540;
+  /** A candidate view's preview ({@link #candidates}): 16:9 at 640 x 360. */
   public static final int CANDIDATE_WIDTH = 640;
   public static final int CANDIDATE_HEIGHT = 360;
   /** The quality presets of the packages: the comparison's, the README's (High) and the candidates' (Draft). */
@@ -212,6 +212,7 @@ public final class ComparisonCases {
     private final SavedCamera savedCamera;
     private final int[] size;
     private final String preset;
+    private final AbstractPhotoRenderer.Quality referenceQuality;
 
     /**
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
@@ -248,7 +249,8 @@ public final class ComparisonCases {
      * {@link ReviewView}'s rule, found on the clone when the case is applied ({@link #applyTo}).
      */
     public static Case withSecondView(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
-      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, true, null, null, PRESET_STANDARD);
+      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, true, null, null, PRESET_STANDARD,
+          AbstractPhotoRenderer.Quality.HIGH);
     }
 
     /**
@@ -263,21 +265,34 @@ public final class ComparisonCases {
      */
     public static Case atSavedCamera(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                                      SavedCamera camera, int width, int height, String preset) {
+      return atSavedCamera(id, homeFile, sha256, variant, ceilingLights, camera, width, height, preset,
+          AbstractPhotoRenderer.Quality.HIGH);
+    }
+
+    /**
+     * {@link #atSavedCamera(String, Path, String, String, Boolean, SavedCamera, int, int, String)} with the quality of
+     * the case's reference image ({@link #referenceQuality}).
+     */
+    public static Case atSavedCamera(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                                     SavedCamera camera, int width, int height, String preset,
+                                     AbstractPhotoRenderer.Quality referenceQuality) {
       if (width <= 0 || height <= 0) {
         throw new IllegalArgumentException("Size " + width + " x " + height + " of " + id + " is not positive");
       }
       return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, false,
-          Objects.requireNonNull(camera, "camera"), new int[] {width, height}, Objects.requireNonNull(preset, "preset"));
+          Objects.requireNonNull(camera, "camera"), new int[] {width, height}, Objects.requireNonNull(preset, "preset"),
+          Objects.requireNonNull(referenceQuality, "referenceQuality"));
     }
 
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                  CalibrationCase calibration, View view) {
-      this(id, homeFile, sha256, variant, ceilingLights, calibration, view, false, null, null, PRESET_STANDARD);
+      this(id, homeFile, sha256, variant, ceilingLights, calibration, view, false, null, null, PRESET_STANDARD,
+          AbstractPhotoRenderer.Quality.HIGH);
     }
 
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                  CalibrationCase calibration, View view, boolean secondView, SavedCamera savedCamera, int[] size,
-                 String preset) {
+                 String preset, AbstractPhotoRenderer.Quality referenceQuality) {
       if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK, TWILIGHT, DAYLIGHT).contains(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id
             + " is not day, night, lowsun, dusk, twilight or daylight");
@@ -296,6 +311,7 @@ public final class ComparisonCases {
       this.savedCamera = savedCamera;
       this.size = size;
       this.preset = preset;
+      this.referenceQuality = referenceQuality;
     }
 
     public String id() {
@@ -356,23 +372,30 @@ public final class ComparisonCases {
       return preset;
     }
 
+    /** The quality of the case's reference image: {@code HIGH} but for a README case of the quick pass. */
+    public AbstractPhotoRenderer.Quality referenceQuality() {
+      return referenceQuality;
+    }
+
     /** The ceiling setting as a word: {@code on}, {@code off}, or {@code home} for the home's own. */
     public String ceiling() {
       return ceilingLights == null ? "home" : ceilingLights ? "on" : "off";
     }
 
     /**
-     * The SunFlow reference's file name without extension, its cache key:
+     * The reference's file name without extension, its cache key in each engine's folder:
      * {@code <id>-<sha12>-<w>x<h>-<variant>-<ceiling>}, and for a case with a {@link View}, {@code -v<digest>} after it
      * ({@link View#digest}): the id, the home, the size, the variant and the ceiling say nothing of where the camera
      * stands, so a view that moved must not find the reference of the old one. For a case from a saved camera,
      * {@code -c<digest>} ({@link SavedCamera#digest}, of its label: the home's SHA-256 fixes where that camera stands).
-     * The names of the cases without a view are those of Plan 2, so their cache stays valid.
+     * A reference at {@code LOW} quality ({@link #referenceQuality}) ends in {@code -qlow}, so it never shares a name with
+     * one at {@code HIGH}. The names of the cases without a view are those of Plan 2, so their cache stays valid.
      */
     public String referenceName(int width, int height) {
       return id + "-" + sha256.substring(0, SHA_PREFIX) + "-" + width + "x" + height + "-" + variant + "-"
           + ceiling() + (view == null ? "" : "-v" + view.digest())
-          + (savedCamera == null ? "" : "-c" + savedCamera.digest());
+          + (savedCamera == null ? "" : "-c" + savedCamera.digest())
+          + (referenceQuality == AbstractPhotoRenderer.Quality.LOW ? "-qlow" : "");
     }
 
     /**
@@ -866,27 +889,37 @@ public final class ComparisonCases {
   }
 
   /**
-   * The README's comparison of SunFlow and Sunroom (Suhayb, 30 Dec 2026): for each home of {@link #README_CAMERAS}, in
+   * The README's comparison of YafaRay and Sunroom (Suhayb, 30 Dec 2026; YafaRay instead of SunFlow, whose images took
+   * hours, since 31 Dec 2026; no SunFlow reference): for each home of {@link #README_CAMERAS}, in
    * its order (Factory house, Georgia, Modern flat and Modern office of the sweethome3d.com gallery; {@code scenes.json}
    * lists them, the first, Georgia and the last as optional homes, so {@code golden/fetch.py --all} fetches them), its
    * camera of that table by day ({@code readme-<home>-day}, {@link #DAYLIGHT}, the home's own ceiling setting) and by
    * night ({@code readme-<home>-night}, {@link #NIGHT}, the ceiling light on), each at {@link #README_WIDTH} x
-   * {@link #README_HEIGHT} for SunFlow and the GPU package, the package at {@link #PRESET_HIGH}. None joins the gate's
-   * pack ({@link #all}). A home whose camera is not chosen yet still has its two cases, which fail when run.
+   * {@link #README_HEIGHT} for YafaRay and the GPU package. The final pass has the package at {@link #PRESET_HIGH} and
+   * YafaRay at {@code HIGH}; the quick pass, for checking the views ({@code low}), the package at {@link #PRESET_DRAFT}
+   * and YafaRay at {@code LOW} ({@code -Dsunroom.compare.readme.quality}). The ids are the same in both. None joins the
+   * gate's pack ({@link #all}). A home whose camera is not chosen yet still has its two cases, which fail when run.
    *
    * @param goldenDir sunroom.golden, as for {@link #all}
    * @throws IllegalStateException if a list is malformed or a README home is not listed
    */
   public static List<Case> readme(Path goldenDir) throws IOException {
+    return readme(goldenDir, false);
+  }
+
+  /** {@link #readme(Path)}, with the quick pass's preset and reference quality when {@code low}. */
+  public static List<Case> readme(Path goldenDir, boolean low) throws IOException {
+    String preset = low ? PRESET_DRAFT : PRESET_HIGH;
+    AbstractPhotoRenderer.Quality quality = low ? AbstractPhotoRenderer.Quality.LOW : AbstractPhotoRenderer.Quality.HIGH;
     List<JsonNode> golden = entries(goldenDir.resolve(SCENE_LIST));
     List<Case> cases = new ArrayList<Case>();
     for (Map.Entry<String, String> home : README_CAMERAS.entrySet()) {
       Case saved = day(goldenDir, entry(golden, home.getKey()));
       SavedCamera camera = new SavedCamera(home.getValue());
       cases.add(Case.atSavedCamera(README_PREFIX + home.getKey() + "-day", saved.homeFile(), saved.sha256(), DAYLIGHT,
-          null, camera, README_WIDTH, README_HEIGHT, PRESET_HIGH));
+          null, camera, README_WIDTH, README_HEIGHT, preset, quality));
       cases.add(Case.atSavedCamera(README_PREFIX + home.getKey() + "-night", saved.homeFile(), saved.sha256(), NIGHT,
-          Boolean.TRUE, camera, README_WIDTH, README_HEIGHT, PRESET_HIGH));
+          Boolean.TRUE, camera, README_WIDTH, README_HEIGHT, preset, quality));
     }
     return cases;
   }

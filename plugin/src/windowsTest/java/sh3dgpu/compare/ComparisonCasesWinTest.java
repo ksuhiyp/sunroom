@@ -11,8 +11,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.j3d.AbstractPhotoRenderer;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.CatalogDoorOrWindow;
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
@@ -809,6 +811,279 @@ class ComparisonCasesWinTest {
       assertTrue(names.add(comparison.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)),
           comparison.id() + ": its own reference name");
     }
+  }
+
+  /**
+   * {@code readme()} is the README comparison's four homes, in order, each by day ({@link ComparisonCases#DAYLIGHT}, the
+   * home's own ceiling setting) and by night (the ceiling light on), at 960 x 540 with the package at High, from the
+   * saved camera of {@code README_CAMERAS}; none of them is in {@code all()}.
+   */
+  @Test
+  void readme_cases_are_four_homes_by_day_and_by_night_at_960_x_540() throws Exception {
+    List<String> homes = Arrays.asList("factory-house", "georgia", "modern-flat", "modern-office");
+    assertEquals(homes, new ArrayList<String>(ComparisonCases.README_CAMERAS.keySet()), "the README's homes, in order");
+    List<String> expected = new ArrayList<String>();
+    for (String home : homes) {
+      expected.add("readme-" + home + "-day");
+      expected.add("readme-" + home + "-night");
+    }
+    List<Case> readme = ComparisonCases.readme(GOLDEN);
+    List<String> ids = new ArrayList<String>();
+    for (Case comparison : readme) {
+      ids.add(comparison.id());
+    }
+    assertEquals(expected, ids, "the README cases, in order");
+
+    Map<String, String> sha = new HashMap<String, String>();
+    for (JsonNode entry : new ObjectMapper().readTree(GOLDEN.resolve(ComparisonCases.SCENE_LIST).toFile()).path("scenes")) {
+      sha.put(entry.path("id").asText(), entry.path("sha256").asText());
+    }
+    Set<String> packIds = new HashSet<String>();
+    for (Case comparison : ComparisonCases.all(GOLDEN)) {
+      packIds.add(comparison.id());
+    }
+    for (Case comparison : readme) {
+      String home = comparison.id().replaceAll("^readme-|-(day|night)$", "");
+      boolean night = comparison.id().endsWith("-night");
+      assertEquals(sha.get(home), comparison.sha256(), comparison.id() + ": the SHA-256 of golden/scenes.json");
+      assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAYLIGHT, comparison.variant(), comparison.id());
+      assertEquals(night ? Boolean.TRUE : null, comparison.ceilingLights(),
+          comparison.id() + ": the ceiling light on at night, the home's own setting by day");
+      assertArrayEquals(new int[] {960, 540}, comparison.size(), comparison.id());
+      assertEquals("high", comparison.preset(), comparison.id());
+      assertEquals(AbstractPhotoRenderer.Quality.HIGH, comparison.referenceQuality(), comparison.id());
+      assertNotNull(comparison.savedCamera(), comparison.id());
+      assertEquals(ComparisonCases.README_CAMERAS.get(home), comparison.savedCamera().label(), comparison.id());
+      assertNull(comparison.view(), comparison.id());
+      assertFalse(comparison.isSecondView(), comparison.id());
+      assertFalse(packIds.contains(comparison.id()), comparison.id() + " is not a case of the gate's pack");
+    }
+    for (Case comparison : ComparisonCases.all(GOLDEN)) {
+      assertNull(comparison.size(), comparison.id() + ": the pack keeps its lens's shape");
+      assertEquals("standard", comparison.preset(), comparison.id() + ": the pack keeps preset standard");
+      assertNull(comparison.savedCamera(), comparison.id());
+    }
+  }
+
+  /** The quick pass has the same ids, the package at Draft, YafaRay at LOW and reference names of its own. */
+  @Test
+  void readme_low_cases_are_draft_and_low_with_their_own_reference_names() throws Exception {
+    List<Case> high = ComparisonCases.readme(GOLDEN);
+    List<Case> low = ComparisonCases.readme(GOLDEN, true);
+    assertEquals(high.size(), low.size());
+    for (int i = 0; i < low.size(); i++) {
+      Case quick = low.get(i);
+      Case full = high.get(i);
+      assertEquals(full.id(), quick.id());
+      assertEquals("draft", quick.preset(), quick.id());
+      assertEquals(AbstractPhotoRenderer.Quality.LOW, quick.referenceQuality(), quick.id());
+      assertArrayEquals(full.size(), quick.size(), quick.id());
+      assertEquals(full.referenceName(960, 540) + "-qlow", quick.referenceName(960, 540), quick.id());
+    }
+  }
+
+  /** {@code -Dsunroom.compare.readme.quality}: high by default, low, and nothing else. */
+  @Test
+  void readme_quality_is_high_or_low_and_refuses_another_value() {
+    assertFalse(ComparisonWinTest.readmeLow(null));
+    assertFalse(ComparisonWinTest.readmeLow("high"));
+    assertTrue(ComparisonWinTest.readmeLow("low"));
+    String message = assertThrows(IllegalArgumentException.class, () -> ComparisonWinTest.readmeLow("medium"))
+        .getMessage();
+    assertTrue(message.contains("sunroom.compare.readme.quality") && message.contains("high") && message.contains("low"),
+        message);
+  }
+
+  /** YafaRay's configured samples go by the lens: the Depth of field lens has its own. SunFlow has none recorded. */
+  @Test
+  void reference_samples_per_pixel_follow_the_quality_and_the_lens() {
+    assertEquals(Integer.valueOf(8), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.PINHOLE));
+    assertEquals(Integer.valueOf(0), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.LOW, Camera.Lens.PINHOLE));
+    assertEquals(Integer.valueOf(16), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.NORMAL));
+    assertEquals(Integer.valueOf(2), ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.YAFARAY,
+        AbstractPhotoRenderer.Quality.LOW, Camera.Lens.NORMAL));
+    assertNull(ComparisonWinTest.samplesPerPixel(ReferenceRenderer.Engine.SUNFLOW,
+        AbstractPhotoRenderer.Quality.HIGH, Camera.Lens.PINHOLE));
+  }
+
+  /** A README case of a home with no camera chosen fails when applied, naming the table and the home's points of view. */
+  @Test
+  void readme_case_without_a_chosen_camera_fails_saying_so() throws Exception {
+    Case unchosen = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera(null), 1280, 720, "high");
+    String message = assertThrows(IllegalStateException.class, () -> WinTestKit.onEdt(() -> {
+      Home clone = homeWithPointsOfView();
+      return unchosen.applyTo(clone);
+    })).getMessage();
+    assertTrue(message.contains("readme-x-day") && message.contains("README_CAMERAS") && message.contains("Kitchen")
+        && message.contains("Garden"), message);
+  }
+
+  /**
+   * A saved camera goes to the stored point of view of its name as SH3D's Go to point of view does: a stored observer
+   * view moves the observer camera, with its time and lens, and makes it the home's camera; a stored top view the top
+   * camera. {@code daylight} keeps the camera's time when the sun is at least 15 degrees high then, else sets 14:00 on its
+   * date; night sets 23:00 on it, and the README's night has the ceiling light on.
+   */
+  @Test
+  void readme_saved_camera_goes_to_the_point_of_view_and_sets_the_readme_day_or_night() throws Exception {
+    Object[] kitchen = applySaved("Kitchen", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, kitchen[0], "the observer camera is the home's camera");
+    assertArrayEquals(new float[] {300, 120, 160, 1.0f, 0.1f, 1.1f}, (float[]) kitchen[1], 1e-5f, "at the view");
+    assertEquals(Camera.Lens.NORMAL, kitchen[2], "with the view's lens");
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 12, 30), ((Long) kitchen[3]).longValue(),
+        "the sun is high at the view's own time: kept");
+
+    Object[] garden = applySaved("Garden", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, garden[0]);
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 14, 0), ((Long) garden[3]).longValue(),
+        "the sun is below 15 degrees at the view's own time (03:10): 14:00 on its date");
+
+    Object[] night = applySaved("Kitchen", ComparisonCases.NIGHT, Boolean.TRUE);
+    assertEquals(wallClock(2026, Calendar.JUNE, 21, 23, 0), ((Long) night[3]).longValue(), "night: 23:00 on its date");
+    assertEquals(ComparisonCases.CEILING_LIGHT_ON, ((Integer) night[4]).intValue(), "the ceiling light on");
+
+    Object[] aerial = applySaved("Aerial", ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.FALSE, aerial[0], "a stored top view makes the top camera the home's camera");
+    assertArrayEquals(new float[] {500, 900, 800, 3.0f, 0.7f, 1.0f}, (float[]) aerial[1], 1e-5f);
+
+    Object[] home = applySaved(ComparisonCases.SavedCamera.HOME_CAMERA, ComparisonCases.DAYLIGHT, null);
+    assertEquals(Boolean.TRUE, home[0], "the home camera is the home's camera as saved, its observer camera");
+    float[] observer = WinTestKit.onEdt(() -> pose(homeWithPointsOfView().getObserverCamera()));
+    assertArrayEquals(observer, (float[]) home[1], 1e-5f, "where the home's observer camera was saved");
+
+    String unknown = assertThrows(IllegalStateException.class, () -> applySaved("Cellar", ComparisonCases.DAYLIGHT,
+        null)).getMessage();
+    assertTrue(unknown.contains("Cellar") && unknown.contains("Kitchen"), unknown);
+  }
+
+  /**
+   * The saved camera's label is part of a README case's reference name; the reference names of every other case are
+   * as before (Plan 2's, and a view's {@code -v<digest>}).
+   */
+  @Test
+  void readme_reference_name_carries_the_saved_camera() throws IOException {
+    Case kitchen = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera("Kitchen"), 1280, 720, "high");
+    Case garden = Case.atSavedCamera("readme-x-day", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAYLIGHT, null,
+        new ComparisonCases.SavedCamera("Garden"), 1280, 720, "high");
+    assertTrue(kitchen.referenceName(1280, 720).startsWith("readme-x-day-000000000000-1280x720-daylight-home-c"),
+        kitchen.referenceName(1280, 720));
+    assertNotEquals(kitchen.referenceName(1280, 720), garden.referenceName(1280, 720));
+    Case plain = new Case("x", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAY, null);
+    assertEquals("x-000000000000-1024x768-day-home", plain.referenceName(1024, 768), "Plan 2's names are unchanged");
+  }
+
+  /**
+   * {@code candidates()} has, for each README home in order, one case per camera its file saves: its own camera, its
+   * observer camera when it was saved from its top camera, then its stored points of view; {@code cand-<home>-<n>} by
+   * the README's day, the home's own ceiling setting, at 640 x 360 with the package at Draft.
+   */
+  @Test
+  void readme_candidates_are_every_camera_each_home_saves() throws Exception {
+    for (Case readme : ComparisonCases.readme(GOLDEN)) {
+      // modern-flat is a required golden home; the other three are optional, and a fresh checkout has none of them
+      if (!readme.id().startsWith("readme-modern-flat-")) {
+        assumeTrue(Files.isRegularFile(readme.homeFile()),
+            readme.homeFile().getFileName() + " is missing: run golden/fetch.py --all");
+      }
+    }
+    List<Case> candidates = ComparisonCases.candidates(GOLDEN);
+    List<String> expected = new ArrayList<String>();
+    List<String> labels = new ArrayList<String>();
+    for (Case readme : ComparisonCases.readme(GOLDEN)) {
+      if (readme.isNight()) {
+        continue;
+      }
+      String home = readme.id().replaceAll("^readme-|-day$", "");
+      Home read = new HomeFileRecorder(0, false, null, false, true).readHome(readme.homeFile().toString());
+      List<String> saved = ComparisonCases.savedCameraLabels(read);
+      assertEquals(ComparisonCases.SavedCamera.HOME_CAMERA, saved.get(0), home + ": its own camera first");
+      assertEquals(read.getCamera() != read.getObserverCamera(),
+          saved.contains(ComparisonCases.SavedCamera.OBSERVER_CAMERA),
+          home + ": its observer camera when saved from the top");
+      assertEquals(read.getStoredCameras().size(), saved.size() - (saved.contains("observer camera") ? 2 : 1),
+          home + ": every stored point of view");
+      for (int n = 1; n <= saved.size(); n++) {
+        expected.add("cand-" + home + "-" + n);
+      }
+      labels.addAll(saved);
+    }
+    List<String> ids = new ArrayList<String>();
+    List<String> found = new ArrayList<String>();
+    for (Case candidate : candidates) {
+      ids.add(candidate.id());
+      found.add(candidate.savedCamera().label());
+      assertEquals(ComparisonCases.DAYLIGHT, candidate.variant(), candidate.id());
+      assertNull(candidate.ceilingLights(), candidate.id());
+      assertArrayEquals(new int[] {640, 360}, candidate.size(), candidate.id());
+      assertEquals("draft", candidate.preset(), candidate.id());
+    }
+    assertEquals(expected, ids, "the candidates, in order");
+    assertEquals(labels, found, "each candidate's camera");
+  }
+
+  /** The labels of a home's saved cameras: its own, its observer camera when saved from the top, its stored views. */
+  @Test
+  void readme_saved_camera_labels_in_order() throws Exception {
+    List<String> observer = WinTestKit.onEdt(() -> ComparisonCases.savedCameraLabels(homeWithPointsOfView()));
+    assertEquals(Arrays.asList("home camera", "Kitchen", "Garden", "Aerial"), observer);
+    List<String> top = WinTestKit.onEdt(() -> {
+      Home home = homeWithPointsOfView();
+      home.setCamera(home.getTopCamera());
+      return ComparisonCases.savedCameraLabels(home);
+    });
+    assertEquals(Arrays.asList("home camera", "observer camera", "Kitchen", "Garden", "Aerial"), top);
+  }
+
+  /** {@link #homeWithPointsOfView}'s clone with the stored camera {@code label} applied by a README-style case. */
+  private static Object[] applySaved(String label, String variant, Boolean ceiling) throws Exception {
+    Case saved = Case.atSavedCamera("readme-x-" + variant, Paths.get("x.sh3d"), NO_HASH, variant, ceiling,
+        new ComparisonCases.SavedCamera(label), 1280, 720, "high");
+    return WinTestKit.onEdt(() -> {
+      Home clone = homeWithPointsOfView();
+      saved.applyTo(clone);
+      Camera camera = clone.getCamera();
+      return new Object[] {camera == clone.getObserverCamera(), pose(camera), camera.getLens(), camera.getTime(),
+          clone.getEnvironment().getCeillingLightColor()};
+    });
+  }
+
+  /**
+   * {@link #homeWithStoredCamera} in Paris, its camera at noon on 21 June 2026, with three stored points of view:
+   * {@code Kitchen} (an observer view through the Depth of field lens at 12:30), {@code Garden} (an observer view at
+   * 03:10, the sun below the horizon) and {@code Aerial} (a top view).
+   */
+  private static Home homeWithPointsOfView() {
+    Home home = homeWithStoredCamera();
+    Compass compass = home.getCompass();
+    compass.setLatitude((float) Math.toRadians(48.8667));
+    compass.setLongitude((float) Math.toRadians(2.3333));
+    compass.setTimeZone("Europe/Paris");
+    home.getObserverCamera().setTime(wallClock(2026, Calendar.JUNE, 21, 12, 0));
+    ObserverCamera kitchen = new ObserverCamera(300, 120, 160, 1.0f, 0.1f, 1.1f);
+    kitchen.setTime(wallClock(2026, Calendar.JUNE, 21, 12, 30));
+    kitchen.setLens(Camera.Lens.NORMAL);
+    kitchen.setName("Kitchen");
+    ObserverCamera garden = new ObserverCamera(100, 900, 170, 2.0f, 0f, 1.2f);
+    garden.setTime(wallClock(2026, Calendar.JUNE, 21, 3, 10));
+    garden.setName("Garden");
+    Camera aerial = new Camera(500, 900, 800, 3.0f, 0.7f, 1.0f);
+    aerial.setTime(wallClock(2026, Calendar.JUNE, 21, 12, 0));
+    aerial.setName("Aerial");
+    home.setStoredCameras(Arrays.asList(kitchen, garden, aerial));
+    return home;
+  }
+
+  /** A camera time as SH3D stores it: the compass zone's wall clock read in a UTC calendar (Camera:291-303). */
+  private static long wallClock(int year, int month, int day, int hour, int minute) {
+    Calendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    calendar.clear();
+    calendar.set(year, month, day, hour, minute, 0);
+    return calendar.getTimeInMillis();
   }
 
   /** The lens of one of {@link #LENS_CASES}: Depth of field is SH3D's NORMAL lens. */

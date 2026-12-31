@@ -54,7 +54,8 @@ DEFAULT_PREVIOUS = "20261129-231803"  # Plan 7's comparison run (renderer 0.8.0,
 DEFAULT_PREVIOUS_RENDERER = "0.8.0"
 FLAKES = REPO / "config" / "gate-flakes.json"
 JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle runs on Temurin 21 (CLAUDE.md, Build and test plugin)
-PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_look_pages.py",
+PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_readme_pairs.py",
+                "plugin/tools/test_look_pages.py",
                 "plugin/tools/test_lamp_views.py", "plugin/tools/test_gate_page.py", "plugin/tools/test_gate_check.py",
                 "plugin/tools/test_freeze_home.py", "plugin/tools/test_eye_questions.py",
                 "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py",
@@ -277,10 +278,10 @@ def _previous_renderer(ctx: Context) -> str | None:
 
 def _previous_folder(ctx: Context, hashes: set) -> list[str]:
     """GATE/previous: a symlink to each case folder of the previous run (a folder holding gpu/final.npz; a comparison
-    run holds no case.json, since compare.py copies every package file but it), leaving out a case whose home hash,
-    from its case.json or its report.json entry (`homeSha256`, recorded since Plan 8), is no longer any home's; with
-    no hash recorded, a case of the local homes file is left out (its content changes as Suhayb works on it), a golden
-    case (pinned by scenes.json's SHA-256, which preflight checks) is linked. Returns the ids left out."""
+    run's `gpu/` holds no case.json, since compare.py copies every package file but it there), leaving out a case whose
+    home hash, from its case.json or its report.json entry (`homeSha256`, recorded since Plan 8), is no longer any
+    home's; with no hash recorded, a case of the local homes file is left out (its content changes as Suhayb works on
+    it), a golden case (pinned by scenes.json's SHA-256, which preflight checks) is linked. Returns the ids left out."""
     folder = ctx.gate / "previous"
     if folder.exists():
         for link in folder.iterdir():

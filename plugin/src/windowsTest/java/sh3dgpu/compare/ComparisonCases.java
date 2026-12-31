@@ -2,10 +2,13 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.compare;
 
+import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.j3d.AbstractPhotoRenderer;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.model.RecorderException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -17,10 +20,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
@@ -42,7 +48,9 @@ import sh3dgpu.exporter.PackageCheck;
  * kitchen pendant by day ({@link #EXAMPLE7_PENDANT}, a lamp case by its view) and, last, two lens cases (spec §6.6):
  * Example7 through SH3D's Depth of field lens ({@link #EXAMPLE7_DOF}) and as a Spherical panorama
  * ({@link #EXAMPLE7_PANORAMA}). A variant or a view changes the snapshot clone only, never the home or its file.
- * {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
+ * {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}), {@link #review}
+ * the review homes, and {@link #readme} and {@link #candidates} the README's comparison of YafaRay and Sunroom (four
+ * gallery homes from one saved camera each, by day and by night) and the candidate views it is picked from.
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
  */
@@ -77,6 +85,50 @@ public final class ComparisonCases {
    * (SunSky). The sky is dim and the lamps are the room's light: the dusk the lamps are judged in (Plan 6 spec §6.8).
    */
   static final double TWILIGHT_ELEVATION_DEG = -2;
+  /**
+   * The README's day ({@link #readme}, {@link #candidates}): the camera's own date and time when the sun is at least
+   * {@link #README_DAY_MIN_ELEVATION_DEG} high then, else {@link #README_DAY_FALLBACK_HOUR}:00 on that date.
+   */
+  public static final String DAYLIGHT = "daylight";
+  /** The sun's elevation from which {@link #DAYLIGHT} keeps the camera's own time (Suhayb's brief, 30 Dec 2026). */
+  static final double README_DAY_MIN_ELEVATION_DEG = 15;
+  /** The hour {@link #DAYLIGHT} sets, on the camera's own date, when the sun is lower than that at the camera's time. */
+  static final int README_DAY_FALLBACK_HOUR = 14;
+  /**
+   * The README comparison's image, for YafaRay and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), at 960 x 540 since
+   * 31 Dec 2026 (Suhayb: half of Full HD; it was 1280 x 720, then 640 x 360 the same day).
+   */
+  public static final int README_WIDTH = 960;
+  public static final int README_HEIGHT = 540;
+  /** A candidate view's preview ({@link #candidates}): 16:9 at 640 x 360. */
+  public static final int CANDIDATE_WIDTH = 640;
+  public static final int CANDIDATE_HEIGHT = 360;
+  /** The quality presets of the packages: the comparison's, the README's (High) and the candidates' (Draft). */
+  public static final String PRESET_STANDARD = "standard";
+  static final String PRESET_HIGH = "high";
+  static final String PRESET_DRAFT = "draft";
+  /** The ids of the README cases start so, then the home and {@code -day} or {@code -night}. */
+  static final String README_PREFIX = "readme-";
+  /** The ids of the candidate views start so, then the home and the candidate's number. */
+  static final String CANDIDATE_PREFIX = "cand-";
+  /**
+   * The README comparison's homes, in order, each with the saved camera its two images are taken from
+   * ({@link SavedCamera}: a stored point of view's name, {@link SavedCamera#HOME_CAMERA} or
+   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates} (30 Dec 2026); a
+   * README case of a home with no camera (null) fails when it is run, saying so ({@link Case#applyTo}).
+   */
+  static final Map<String, String> README_CAMERAS;
+
+  static {
+    Map<String, String> cameras = new LinkedHashMap<String, String>();
+    // Suhayb's picks of 30 Dec 2026 among the Draft candidates (cand-<home>-<n>).
+    cameras.put("factory-house", "Lower office");
+    cameras.put("georgia", SavedCamera.OBSERVER_CAMERA);
+    cameras.put("modern-flat", SavedCamera.HOME_CAMERA);
+    cameras.put("modern-office", SavedCamera.HOME_CAMERA);
+    README_CAMERAS = Collections.unmodifiableMap(cameras);
+  }
+
   private static final long MINUTE_MS = 60_000L;
   private static final int MINUTES_A_DAY = 24 * 60;
   /** The colour SH3D's photo panel gives the ceiling light when its checkbox is ticked (swing/PhotoPanel.java:449). */
@@ -91,7 +143,7 @@ public final class ComparisonCases {
   private static final String MODERN_FLAT = "modern-flat";
   static final String ALPS_HOTEL = "alps-hotel";
   private static final int SHA_PREFIX = 12;
-  /** The hex digits of a {@link View#digest()}: 32 bits, enough to tell the few views of a home apart. */
+  /** The hex digits of a {@link View#digest()} or a {@link SavedCamera#digest()}: 32 bits, enough for a home's views. */
   private static final int VIEW_DIGEST_DIGITS = 8;
 
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -157,12 +209,17 @@ public final class ComparisonCases {
     private final CalibrationCase calibration;
     private final View view;
     private final boolean secondView;
+    private final SavedCamera savedCamera;
+    private final int[] size;
+    private final String preset;
+    private final AbstractPhotoRenderer.Quality referenceQuality;
 
     /**
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
      * @param homeFile the {@code .sh3d} file
      * @param sha256 its SHA-256, lowercase hex
-     * @param variant {@link #DAY}, {@link #NIGHT}, {@link #LOW_SUN}, {@link #DUSK} or {@link #TWILIGHT}
+     * @param variant {@link #DAY}, {@link #NIGHT}, {@link #LOW_SUN}, {@link #DUSK}, {@link #TWILIGHT} or
+     *     {@link #DAYLIGHT}
      * @param ceilingLights the ceiling light on or off, or null for the home's own setting
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
@@ -192,19 +249,53 @@ public final class ComparisonCases {
      * {@link ReviewView}'s rule, found on the clone when the case is applied ({@link #applyTo}).
      */
     public static Case withSecondView(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
-      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, true);
+      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, true, null, null, PRESET_STANDARD,
+          AbstractPhotoRenderer.Quality.HIGH);
+    }
+
+    /**
+     * A case from a camera the home file saves ({@link SavedCamera}, found on the clone when the case is applied), at
+     * a fixed image size and package preset: a README case ({@link #readme}).
+     *
+     * @param camera the saved camera, whose label may be null for a README home not chosen yet: such a case fails
+     *     when it is applied, saying so
+     * @param width the image's width, for the reference image and the GPU package alike, whatever the camera's lens
+     * @param height its height
+     * @param preset the GPU package's quality preset
+     */
+    public static Case atSavedCamera(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                                     SavedCamera camera, int width, int height, String preset) {
+      return atSavedCamera(id, homeFile, sha256, variant, ceilingLights, camera, width, height, preset,
+          AbstractPhotoRenderer.Quality.HIGH);
+    }
+
+    /**
+     * {@link #atSavedCamera(String, Path, String, String, Boolean, SavedCamera, int, int, String)} with the quality of
+     * the case's reference image ({@link #referenceQuality}).
+     */
+    public static Case atSavedCamera(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                                     SavedCamera camera, int width, int height, String preset,
+                                     AbstractPhotoRenderer.Quality referenceQuality) {
+      if (width <= 0 || height <= 0) {
+        throw new IllegalArgumentException("Size " + width + " x " + height + " of " + id + " is not positive");
+      }
+      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, false,
+          Objects.requireNonNull(camera, "camera"), new int[] {width, height}, Objects.requireNonNull(preset, "preset"),
+          Objects.requireNonNull(referenceQuality, "referenceQuality"));
     }
 
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                  CalibrationCase calibration, View view) {
-      this(id, homeFile, sha256, variant, ceilingLights, calibration, view, false);
+      this(id, homeFile, sha256, variant, ceilingLights, calibration, view, false, null, null, PRESET_STANDARD,
+          AbstractPhotoRenderer.Quality.HIGH);
     }
 
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
-                 CalibrationCase calibration, View view, boolean secondView) {
-      if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK, TWILIGHT).contains(variant)) {
+                 CalibrationCase calibration, View view, boolean secondView, SavedCamera savedCamera, int[] size,
+                 String preset, AbstractPhotoRenderer.Quality referenceQuality) {
+      if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK, TWILIGHT, DAYLIGHT).contains(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id
-            + " is not day, night, lowsun, dusk or twilight");
+            + " is not day, night, lowsun, dusk, twilight or daylight");
       }
       if (sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
         throw new IllegalArgumentException("SHA-256 '" + sha256 + "' of " + id + " is not 64 lowercase hex digits");
@@ -217,6 +308,10 @@ public final class ComparisonCases {
       this.calibration = calibration;
       this.view = view;
       this.secondView = secondView;
+      this.savedCamera = savedCamera;
+      this.size = size;
+      this.preset = preset;
+      this.referenceQuality = referenceQuality;
     }
 
     public String id() {
@@ -259,21 +354,48 @@ public final class ComparisonCases {
       return secondView;
     }
 
+    /** The saved camera the case is taken from (a README case), or null for any other case. */
+    public SavedCamera savedCamera() {
+      return savedCamera;
+    }
+
+    /**
+     * The image's {width, height} for SunFlow and the GPU package, or null for the shape SH3D's photo panel gives the
+     * camera's lens ({@link #imageShape}), as every case but a README case has.
+     */
+    public int[] size() {
+      return size == null ? null : size.clone();
+    }
+
+    /** The GPU package's quality preset: {@link #PRESET_STANDARD} but for a README case's. */
+    public String preset() {
+      return preset;
+    }
+
+    /** The quality of the case's reference image: {@code HIGH} but for a README case of the quick pass. */
+    public AbstractPhotoRenderer.Quality referenceQuality() {
+      return referenceQuality;
+    }
+
     /** The ceiling setting as a word: {@code on}, {@code off}, or {@code home} for the home's own. */
     public String ceiling() {
       return ceilingLights == null ? "home" : ceilingLights ? "on" : "off";
     }
 
     /**
-     * The SunFlow reference's file name without extension, its cache key:
+     * The reference's file name without extension, its cache key in each engine's folder:
      * {@code <id>-<sha12>-<w>x<h>-<variant>-<ceiling>}, and for a case with a {@link View}, {@code -v<digest>} after it
      * ({@link View#digest}): the id, the home, the size, the variant and the ceiling say nothing of where the camera
-     * stands, so a view that moved must not find the reference of the old one. The names of the cases without a view are
-     * those of Plan 2, so their cache stays valid.
+     * stands, so a view that moved must not find the reference of the old one. For a case from a saved camera,
+     * {@code -c<digest>} ({@link SavedCamera#digest}, of its label: the home's SHA-256 fixes where that camera stands).
+     * A reference at {@code LOW} quality ({@link #referenceQuality}) ends in {@code -qlow}, so it never shares a name with
+     * one at {@code HIGH}. The names of the cases without a view are those of Plan 2, so their cache stays valid.
      */
     public String referenceName(int width, int height) {
       return id + "-" + sha256.substring(0, SHA_PREFIX) + "-" + width + "x" + height + "-" + variant + "-"
-          + ceiling() + (view == null ? "" : "-v" + view.digest());
+          + ceiling() + (view == null ? "" : "-v" + view.digest())
+          + (savedCamera == null ? "" : "-c" + savedCamera.digest())
+          + (referenceQuality == AbstractPhotoRenderer.Quality.LOW ? "-qlow" : "");
     }
 
     /**
@@ -288,11 +410,25 @@ public final class ComparisonCases {
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
      * Low sun, dusk and twilight: the time {@link #timeForElevation} gives for their elevation. Ceiling: the clone's ceiling light
-     * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
+     * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449). A case from a saved camera
+     * ({@link #savedCamera}) first goes to it as SH3D's Go to point of view does ({@link SavedCamera#goTo}); then
+     * {@link #DAYLIGHT} keeps that camera's time when the sun is at least {@link #README_DAY_MIN_ELEVATION_DEG} high then,
+     * else sets {@link #README_DAY_FALLBACK_HOUR}:00 on its date, and night sets {@link #NIGHT_HOUR}:00 as above.
      *
-     * @return the view the camera was put at, or null when the case has none (the home's own camera)
+     * @return the view the camera was put at, or null when the case has none (the home's own camera, a saved camera)
+     * @throws IllegalStateException for a README case whose home has no camera chosen yet, or whose camera the home does
+     *     not save
      */
     public View applyTo(Home clone) {
+      if (savedCamera != null) {
+        if (savedCamera.label() == null) {
+          throw new IllegalStateException(id + ": no point of view is chosen for this home yet: set its entry of "
+              + "ComparisonCases.README_CAMERAS to the camera of Suhayb's pick (a stored point of view's name, \""
+              + SavedCamera.HOME_CAMERA + "\" or \"" + SavedCamera.OBSERVER_CAMERA + "\"; the home's stored points of "
+              + "view: " + SavedCamera.storedNames(clone) + ")");
+        }
+        savedCamera.goTo(clone);
+      }
       View applied = secondView ? ReviewView.view(clone) : view;
       if (applied != null) {
         ObserverCamera observer = clone.getObserverCamera();
@@ -306,19 +442,19 @@ public final class ComparisonCases {
         observer.setFieldOfView(applied.fieldOfView());
         clone.setCamera(observer);
       }
+      if (DAYLIGHT.equals(variant)) {
+        Camera camera = clone.getCamera();
+        if (sunElevationDeg(clone, camera.getTime()) < README_DAY_MIN_ELEVATION_DEG) {
+          camera.setTime(atHour(camera.getTime(), README_DAY_FALLBACK_HOUR));
+        }
+      }
       if (LOW_SUN.equals(variant) || DUSK.equals(variant) || TWILIGHT.equals(variant)) {
         clone.getCamera().setTime(timeForElevation(clone, LOW_SUN.equals(variant) ? LOW_SUN_ELEVATION_DEG
             : DUSK.equals(variant) ? DUSK_ELEVATION_DEG : TWILIGHT_ELEVATION_DEG));
       }
       if (isNight()) {
         Camera camera = clone.getCamera();
-        Calendar wallClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
-        wallClock.setTimeInMillis(camera.getTime());
-        wallClock.set(Calendar.HOUR_OF_DAY, NIGHT_HOUR);
-        wallClock.set(Calendar.MINUTE, 0);
-        wallClock.set(Calendar.SECOND, 0);
-        wallClock.set(Calendar.MILLISECOND, 0);
-        camera.setTime(wallClock.getTimeInMillis());
+        camera.setTime(atHour(camera.getTime(), NIGHT_HOUR));
       }
       if (ceilingLights != null) {
         clone.getEnvironment().setCeillingLightColor(ceilingLights ? CEILING_LIGHT_ON : 0);
@@ -435,18 +571,8 @@ public final class ComparisonCases {
      * its name; the same camera through another lens is another image and has another digest.
      */
     public String digest() {
-      String numbers = String.format(Locale.ROOT, "%.4f,%.4f,%.4f,%.6f,%.6f,%.6f", xCm, yCm, zCm, yaw, pitch,
-          fieldOfView) + (lens == Camera.Lens.PINHOLE ? "" : "," + lens.name());
-      try {
-        byte[] hash = MessageDigest.getInstance("SHA-256").digest(numbers.getBytes(StandardCharsets.UTF_8));
-        StringBuilder hex = new StringBuilder();
-        for (byte b : hash) {
-          hex.append(String.format("%02x", b));
-        }
-        return hex.substring(0, VIEW_DIGEST_DIGITS);
-      } catch (NoSuchAlgorithmException impossible) {
-        throw new IllegalStateException(impossible);
-      }
+      return hexDigest(String.format(Locale.ROOT, "%.4f,%.4f,%.4f,%.6f,%.6f,%.6f", xCm, yCm, zCm, yaw, pitch,
+          fieldOfView) + (lens == Camera.Lens.PINHOLE ? "" : "," + lens.name()));
     }
 
     @Override
@@ -463,6 +589,111 @@ public final class ComparisonCases {
     public String toString() {
       return String.format(Locale.ROOT, "view %.1f,%.1f,%.1f,%.4f,%.4f,%.4f", xCm, yCm, zCm, yaw, pitch, fieldOfView)
           + (lens == Camera.Lens.PINHOLE ? "" : " " + lens.name());
+    }
+  }
+
+  /**
+   * A camera the home file saves, by its label (a README case's camera, {@link #readme}): one of the home's stored points
+   * of view ({@code Home.getStoredCameras()}) by its name, the home's own camera ({@link #HOME_CAMERA}), or its observer
+   * camera ({@link #OBSERVER_CAMERA}), which a home saved from its top camera also keeps. The label is null for a README
+   * home whose camera is not chosen yet.
+   */
+  public static final class SavedCamera {
+    /** The label of the camera the home was saved with, observer or top ({@code Home.getCamera()}). */
+    public static final String HOME_CAMERA = "home camera";
+    /** The label of the home's observer camera ({@code Home.getObserverCamera()}), the home's camera or not. */
+    public static final String OBSERVER_CAMERA = "observer camera";
+    private final String label;
+
+    public SavedCamera(String label) {
+      this.label = label;
+    }
+
+    /** A stored point of view's name, {@link #HOME_CAMERA}, {@link #OBSERVER_CAMERA}, or null when not chosen yet. */
+    public String label() {
+      return label;
+    }
+
+    /**
+     * The camera on {@code home}: {@link #HOME_CAMERA} its camera, {@link #OBSERVER_CAMERA} its observer camera, any
+     * other label the one stored point of view of that name.
+     *
+     * @throws IllegalStateException if the label is null, or names no stored point of view or more than one (SH3D keeps
+     *     one per name when it stores one, HomeController3D.storeCamera, viewcontroller/HomeController3D.java:208-235,
+     *     but a home file may say otherwise), or the home has a stored point of view named as a reserved label
+     */
+    public Camera find(Home home) {
+      if (label == null) {
+        throw new IllegalStateException("No saved camera is chosen");
+      }
+      List<Camera> named = new ArrayList<Camera>();
+      for (Camera stored : home.getStoredCameras()) {
+        if (label.equals(stored.getName())) {
+          named.add(stored);
+        }
+      }
+      boolean reserved = HOME_CAMERA.equals(label) || OBSERVER_CAMERA.equals(label);
+      if (reserved && !named.isEmpty()) {
+        throw new IllegalStateException("The home has a stored point of view named \"" + label + "\", which is also the "
+            + "label of its " + (HOME_CAMERA.equals(label) ? "own" : "observer") + " camera");
+      }
+      if (HOME_CAMERA.equals(label)) {
+        return home.getCamera();
+      } else if (OBSERVER_CAMERA.equals(label)) {
+        return home.getObserverCamera();
+      } else if (named.size() != 1) {
+        throw new IllegalStateException("The home has " + named.size() + " stored points of view named \"" + label
+            + "\", not one; its stored points of view: " + storedNames(home));
+      }
+      return named.get(0);
+    }
+
+    /**
+     * Makes the camera {@link #find} finds the home's camera, as SH3D's Go to point of view does
+     * (HomeController3D.goToCamera, viewcontroller/HomeController3D.java:242-249): a stored observer view moves the observer
+     * camera to its place and angles and gives it its time, lens and renderer (1495-1501), a stored top view the top camera
+     * the same way (1305-1311, without SH3D's fit of the top camera to the home's bounds, which needs its 3D view's
+     * controller), and the home's observer camera or its own camera become the home's camera as they are. The selected
+     * level is left as saved, as Go to point of view leaves it.
+     *
+     * @return the camera the home now uses
+     */
+    public Camera goTo(Home home) {
+      Camera saved = find(home);
+      if (saved == home.getCamera()) {
+        return saved;
+      }
+      Camera target = saved instanceof ObserverCamera ? home.getObserverCamera() : home.getTopCamera();
+      if (saved != target) {
+        target.setCamera(saved);
+        target.setTime(saved.getTime());
+        target.setLens(saved.getLens());
+        target.setRenderer(saved.getRenderer());
+      }
+      home.setCamera(target);
+      return target;
+    }
+
+    /** Eight hex digits of the SHA-256 of the label: part of a SunFlow reference's name. */
+    public String digest() {
+      if (label == null) {
+        throw new IllegalStateException("No saved camera is chosen: it has no reference name");
+      }
+      return hexDigest(label);
+    }
+
+    /** The names of {@code home}'s stored points of view, in its order. */
+    static List<String> storedNames(Home home) {
+      List<String> names = new ArrayList<String>();
+      for (Camera stored : home.getStoredCameras()) {
+        names.add(stored.getName());
+      }
+      return names;
+    }
+
+    @Override
+    public String toString() {
+      return label == null ? "no camera chosen" : label;
     }
   }
 
@@ -499,6 +730,43 @@ public final class ComparisonCases {
     }
     throw new IllegalStateException("The sun does not drop to " + elevationDeg + " degrees after noon on the camera's "
         + "date (" + compass.getTimeZone() + ")");
+  }
+
+  /** The first {@link #VIEW_DIGEST_DIGITS} hex digits of the SHA-256 of {@code text}'s UTF-8 bytes. */
+  static String hexDigest(String text) {
+    try {
+      byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (byte b : hash) {
+        hex.append(String.format("%02x", b));
+      }
+      return hex.substring(0, VIEW_DIGEST_DIGITS);
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+  }
+
+  /**
+   * {@code hour}:00:00 on the date of {@code time}, a camera time as SH3D stores it (the compass zone's wall clock read
+   * in a UTC calendar, model/Camera.java:291-303), so the hour is set in UTC.
+   */
+  static long atHour(long time, int hour) {
+    Calendar wallClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    wallClock.setTimeInMillis(time);
+    wallClock.set(Calendar.HOUR_OF_DAY, hour);
+    wallClock.set(Calendar.MINUTE, 0);
+    wallClock.set(Calendar.SECOND, 0);
+    wallClock.set(Calendar.MILLISECOND, 0);
+    return wallClock.getTimeInMillis();
+  }
+
+  /**
+   * The sun's elevation in degrees at camera time {@code time}, as SunFlow and the exporter place the sun:
+   * {@code Compass.getSunElevation} of {@code Camera.convertTimeToTimeZone} (j3d/PhotoRenderer.java:522-523).
+   */
+  static double sunElevationDeg(Home home, long time) {
+    Compass compass = home.getCompass();
+    return Math.toDegrees(compass.getSunElevation(Camera.convertTimeToTimeZone(time, compass.getTimeZone())));
   }
 
   /**
@@ -618,6 +886,89 @@ public final class ComparisonCases {
     return Arrays.asList(
         Case.withSecondView(home.id() + "-view2", home.homeFile(), home.sha256(), DAY, null),
         Case.withSecondView(home.id() + "-view2-night", home.homeFile(), home.sha256(), NIGHT, null));
+  }
+
+  /**
+   * The README's comparison of YafaRay and Sunroom (Suhayb, 30 Dec 2026; YafaRay instead of SunFlow, whose images took
+   * hours, since 31 Dec 2026; no SunFlow reference): for each home of {@link #README_CAMERAS}, in
+   * its order (Factory house, Georgia, Modern flat and Modern office of the sweethome3d.com gallery; {@code scenes.json}
+   * lists them, the first, Georgia and the last as optional homes, so {@code golden/fetch.py --all} fetches them), its
+   * camera of that table by day ({@code readme-<home>-day}, {@link #DAYLIGHT}, the home's own ceiling setting) and by
+   * night ({@code readme-<home>-night}, {@link #NIGHT}, the ceiling light on), each at {@link #README_WIDTH} x
+   * {@link #README_HEIGHT} for YafaRay and the GPU package. The final pass has the package at {@link #PRESET_HIGH} and
+   * YafaRay at {@code HIGH}; the quick pass, for checking the views ({@code low}), the package at {@link #PRESET_DRAFT}
+   * and YafaRay at {@code LOW} ({@code -Dsunroom.compare.readme.quality}). The ids are the same in both. None joins the
+   * gate's pack ({@link #all}). A home whose camera is not chosen yet still has its two cases, which fail when run.
+   *
+   * @param goldenDir sunroom.golden, as for {@link #all}
+   * @throws IllegalStateException if a list is malformed or a README home is not listed
+   */
+  public static List<Case> readme(Path goldenDir) throws IOException {
+    return readme(goldenDir, false);
+  }
+
+  /** {@link #readme(Path)}, with the quick pass's preset and reference quality when {@code low}. */
+  public static List<Case> readme(Path goldenDir, boolean low) throws IOException {
+    String preset = low ? PRESET_DRAFT : PRESET_HIGH;
+    AbstractPhotoRenderer.Quality quality = low ? AbstractPhotoRenderer.Quality.LOW : AbstractPhotoRenderer.Quality.HIGH;
+    List<JsonNode> golden = entries(goldenDir.resolve(SCENE_LIST));
+    List<Case> cases = new ArrayList<Case>();
+    for (Map.Entry<String, String> home : README_CAMERAS.entrySet()) {
+      Case saved = day(goldenDir, entry(golden, home.getKey()));
+      SavedCamera camera = new SavedCamera(home.getValue());
+      cases.add(Case.atSavedCamera(README_PREFIX + home.getKey() + "-day", saved.homeFile(), saved.sha256(), DAYLIGHT,
+          null, camera, README_WIDTH, README_HEIGHT, preset, quality));
+      cases.add(Case.atSavedCamera(README_PREFIX + home.getKey() + "-night", saved.homeFile(), saved.sha256(), NIGHT,
+          Boolean.TRUE, camera, README_WIDTH, README_HEIGHT, preset, quality));
+    }
+    return cases;
+  }
+
+  /**
+   * The candidate views the README's cameras are picked from ({@code -Dsunroom.compare.readme=candidates}): for each home
+   * of {@link #README_CAMERAS}, in its order, one case for each camera its file saves ({@link #savedCameraLabels}):
+   * {@code cand-<home>-<n>}, n from 1 in that order, by the README's day ({@link #DAYLIGHT}) with the home's own ceiling
+   * setting, at {@link #CANDIDATE_WIDTH} x {@link #CANDIDATE_HEIGHT}, the package at {@link #PRESET_DRAFT}. Reads each
+   * home (SH3D's {@code HomeFileRecorder}, as ComparisonWinTest does) to list its cameras.
+   *
+   * @param goldenDir sunroom.golden, as for {@link #all}
+   * @throws IllegalStateException if a list is malformed or a README home is not listed
+   * @throws IOException if a home cannot be read
+   */
+  public static List<Case> candidates(Path goldenDir) throws IOException {
+    List<JsonNode> golden = entries(goldenDir.resolve(SCENE_LIST));
+    List<Case> cases = new ArrayList<Case>();
+    for (String home : README_CAMERAS.keySet()) {
+      Case saved = day(goldenDir, entry(golden, home));
+      Home read;
+      try {
+        read = new HomeFileRecorder(0, false, null, false, true).readHome(saved.homeFile().toString());
+      } catch (RecorderException error) {
+        throw new IOException(saved.homeFile() + " cannot be read: " + error.getMessage(), error);
+      }
+      int n = 0;
+      for (String label : savedCameraLabels(read)) {
+        cases.add(Case.atSavedCamera(CANDIDATE_PREFIX + home + "-" + (++n), saved.homeFile(), saved.sha256(), DAYLIGHT,
+            null, new SavedCamera(label), CANDIDATE_WIDTH, CANDIDATE_HEIGHT, PRESET_DRAFT));
+      }
+    }
+    return cases;
+  }
+
+  /**
+   * The labels of the cameras {@code home}'s file saves, in the candidates' order ({@link SavedCamera}): the home's own
+   * camera ({@link SavedCamera#HOME_CAMERA}), then its observer camera ({@link SavedCamera#OBSERVER_CAMERA}) when the
+   * home was saved from its top camera, then each stored point of view's name, in the home's order (SH3D puts the last
+   * stored or visited first, HomeController3D.java:208-255).
+   */
+  static List<String> savedCameraLabels(Home home) {
+    List<String> labels = new ArrayList<String>();
+    labels.add(SavedCamera.HOME_CAMERA);
+    if (home.getCamera() != home.getObserverCamera()) {
+      labels.add(SavedCamera.OBSERVER_CAMERA);
+    }
+    labels.addAll(SavedCamera.storedNames(home));
+    return labels;
   }
 
   /** Whether a list entry is a review home ({@code "review": true}), which {@link #all} leaves out. */

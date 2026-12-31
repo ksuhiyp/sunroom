@@ -12,9 +12,10 @@ import java.nio.file.StandardCopyOption;
 import javax.imageio.ImageIO;
 
 /**
- * A reference image of one of SH3D's own photo engines, rendered as SH3D's photo panel renders at its best quality
+ * A reference image of one of SH3D's own photo engines, rendered as SH3D's photo panel renders
  * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:820-844): the engine's renderer,
- * created through the public {@code AbstractPhotoRenderer.createInstance}, quality {@code HIGH}, the home's camera.
+ * created through the public {@code AbstractPhotoRenderer.createInstance}, the home's camera, at the photo panel's best
+ * quality ({@code HIGH}) unless a caller asks for another (the README's quick pass asks for {@code LOW}).
  * SunFlow ({@code PhotoRenderer}) and YafaRay ({@code YafarayRenderer}) are both bundled with SH3D 7.6.1; YafaRay
  * loads its native library and plugins from {@code java.library.path} (j3d/YafarayRenderer.java:160-171, so
  * tools/windows_test.sh adds {@code <SH3D>\lib\yafaray}). Comparison only: neither is the look reference (spec §5.5).
@@ -53,7 +54,13 @@ public final class ReferenceRenderer {
    * @throws IOException if the PNG cannot be written
    */
   public static void render(Engine engine, Home clone, int width, int height, Path png) throws IOException {
-    render(engine.rendererClass, engine.displayName, clone, width, height, png);
+    render(engine, clone, width, height, png, AbstractPhotoRenderer.Quality.HIGH);
+  }
+
+  /** {@link #render(Engine, Home, int, int, Path)} at {@code quality}. */
+  public static void render(Engine engine, Home clone, int width, int height, Path png,
+      AbstractPhotoRenderer.Quality quality) throws IOException {
+    render(engine.rendererClass, engine.displayName, clone, width, height, png, quality);
   }
 
   /**
@@ -62,8 +69,14 @@ public final class ReferenceRenderer {
    * SunFlow, a crash in its plugins or an out-of-memory error all become a note.
    */
   public static String renderOrSayWhyNot(Engine engine, Home clone, int width, int height, Path png) {
+    return renderOrSayWhyNot(engine, clone, width, height, png, AbstractPhotoRenderer.Quality.HIGH);
+  }
+
+  /** {@link #renderOrSayWhyNot(Engine, Home, int, int, Path)} at {@code quality}. */
+  public static String renderOrSayWhyNot(Engine engine, Home clone, int width, int height, Path png,
+      AbstractPhotoRenderer.Quality quality) {
     try {
-      render(engine, clone, width, height, png);
+      render(engine, clone, width, height, png, quality);
       return null;
     } catch (Exception | LinkageError | OutOfMemoryError error) {
       return note(error);
@@ -78,8 +91,12 @@ public final class ReferenceRenderer {
   /** {@link #render} by renderer class name: the fallback check works for any name (tested with one SH3D lacks). */
   static void render(String rendererClass, String displayName, Home clone, int width, int height, Path png)
       throws IOException {
-    AbstractPhotoRenderer renderer = AbstractPhotoRenderer.createInstance(rendererClass, clone, null,
-        AbstractPhotoRenderer.Quality.HIGH);
+    render(rendererClass, displayName, clone, width, height, png, AbstractPhotoRenderer.Quality.HIGH);
+  }
+
+  private static void render(String rendererClass, String displayName, Home clone, int width, int height, Path png,
+      AbstractPhotoRenderer.Quality quality) throws IOException {
+    AbstractPhotoRenderer renderer = AbstractPhotoRenderer.createInstance(rendererClass, clone, null, quality);
     BufferedImage image;
     try {
       if (!rendererClass.equals(renderer.getClass().getName())) {

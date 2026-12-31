@@ -55,9 +55,68 @@ to the finished image (the median of three runs, measured on 22 Dec 2026 with an
 </tr>
 </table>
 
-All seven images on this page were rendered with Sunroom at Standard quality, 1024 × 768 pixels. The homes are from
+All seven images above were rendered with Sunroom at Standard quality, 1024 × 768 pixels. The homes are from
 sweethome3d.com, and the images are shown with eTeks' permission. They are not under this repository's licences: see
 [LICENSES/LicenseRef-Golden-Renders.txt](LICENSES/LicenseRef-Golden-Renders.txt).
+
+## Compared with YafaRay
+
+Each image below is one home seen from the same camera, at 960 × 540 pixels. On the left is Sweet Home 3D's own
+YafaRay renderer at its best photo quality (Sweet Home 3D 7.6.1, on the CPU), on the right Sunroom at High (on the
+GPU). The strip on each half names the renderer, its quality, its samples per pixel and its time.
+
+**House based on a factory**, by @margauxda7. Home: [sweethome3d.com gallery](https://www.sweethome3d.com/gallery/).
+
+<img src="docs/images/compare/factory-house-day.jpg" width="100%" alt="A living room with a sofa, stairs, a wall clock and glass doors to a terrace, by day: YafaRay on the left, Sunroom on the right">
+
+<img src="docs/images/compare/factory-house-night.jpg" width="100%" alt="The same living room at night, with its ceiling light on: YafaRay on the left, Sunroom on the right">
+
+**Georgia**, by @AeowynFraser. Home: [sweethome3d.com gallery](https://www.sweethome3d.com/gallery/).
+
+<img src="docs/images/compare/georgia-day.jpg" width="100%" alt="A back patio with a wooden pergola, glass doors into the house and dark blue walls, by day: YafaRay on the left, Sunroom on the right">
+
+<img src="docs/images/compare/georgia-night.jpg" width="100%" alt="The same patio at night, with light behind the glass doors and windows: YafaRay on the left, Sunroom on the right">
+
+**Modern flat**. Home: [sweethome3d.com gallery](https://www.sweethome3d.com/gallery/).
+
+<img src="docs/images/compare/modern-flat-day.jpg" width="100%" alt="A dining table with four chairs, a kitchen behind it and a potted palm, by day: YafaRay on the left, Sunroom on the right">
+
+<img src="docs/images/compare/modern-flat-night.jpg" width="100%" alt="The same dining table and kitchen at night, with the ceiling light on: YafaRay on the left, Sunroom on the right">
+
+**Modern Office**. Home: [sweethome3d.com gallery](https://www.sweethome3d.com/gallery/).
+
+<img src="docs/images/compare/modern-office-day.jpg" width="100%" alt="An open office with rows of desks and chairs, tall windows and hanging lamps, by day: YafaRay on the left, Sunroom on the right">
+
+<img src="docs/images/compare/modern-office-night.jpg" width="100%" alt="The same office at night, lit by its lamps and ceiling light: YafaRay on the left, Sunroom on the right">
+
+| Home | Light | YafaRay | Sunroom | Sunroom is |
+| --- | --- | --- | --- | --- |
+| House based on a factory | Day | 20.7 s | 34.5 s | 1.7× slower |
+| House based on a factory | Night | 29.1 s | 28.9 s | about the same |
+| Georgia | Day | 1 min 21 s | 46.6 s | 1.7× faster |
+| Georgia | Night | 1 min 35 s | 40.6 s | 2.3× faster |
+| Modern flat | Day | 2 min 37 s | 25.2 s | 6.2× faster |
+| Modern flat | Night | 2 min 36 s | 25.8 s | 6.1× faster |
+| Modern Office | Day | 1 min 36 s | 19.8 s | 4.9× faster |
+| Modern Office | Night | 1 min 38 s | 19.0 s | 5.1× faster |
+
+YafaRay's time runs from Sweet Home 3D building its scene to the written image. Sunroom's runs from exporting the
+scene out of Sweet Home 3D to the written image (scene load, render, denoise), with a new renderer process for each
+image. The PC has an AMD Ryzen 9 5900X (12 cores, 24 threads) and an NVIDIA RTX 3070 Ti, and no other render or
+build was running. At Sweet Home 3D's best photo quality, YafaRay does not trace light bouncing between surfaces: its
+lighting method is direct lighting, though it still follows light through glass and in mirrors. Sunroom traces light
+as it bounces from surface to surface.
+
+- By day, each image has the camera's own date and time if the sun is then at least 15° up, else 14:00 that day.
+  Each home keeps its own ceiling light setting (Modern flat's is on).
+- By night, it is 23:00 on the camera's date, with the ceiling light on.
+
+Where a sky picture shows through a window or behind the home (the factory house, Georgia, Modern Office), YafaRay draws
+it at full brightness at night, so it looks like day. Sunroom darkens the sky seen through windows, but not yet a sky
+picture seen directly, as on Georgia's patio ([backlog](docs/backlog.html) item BL-268).
+
+The homes are from sweethome3d.com, and the images are shown with eTeks' permission. They are not under this
+repository's licences: see [LICENSES/LicenseRef-Golden-Renders.txt](LICENSES/LicenseRef-Golden-Renders.txt).
 
 ## What you need
 

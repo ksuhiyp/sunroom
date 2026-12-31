@@ -234,6 +234,23 @@ def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):
     assert fixed.shape == sunflow.shape and abs(int(fixed.astype(int).mean()) - int(sunflow.astype(int).mean())) <= 3
 
 
+def test_UC_31_the_report_records_the_renderers_samples_times_device_and_wall_time(tmp_path, monkeypatch):
+    package = write_package(tmp_path / "in" / "c1", "c1")
+    clock = iter([10.0, 14.25])
+    monkeypatch.setattr(compare.time, "perf_counter", lambda: next(clock))
+    times = {"load_s": 1.0, "render_s": 3.0, "denoise_s": 0.5}
+
+    def render(source: Path, folder: Path) -> dict:
+        from sunroom_render.linear_image import LinearImage
+        LinearImage(np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32), None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"samples": 128, "times": times, "deviceName": "a GPU", "notes": []}
+
+    report = compare.compare_case(compare.Case("c1", package, tmp_path / "no.png", {}), tmp_path / "run", render)
+    assert report["samples"] == 128 and report["times"] == times
+    assert report["deviceName"] == "a GPU" and report["wall_s"] == 4.25
+
+
 def test_UC_31_a_job_without_final_npz_says_the_renderer_is_too_old(tmp_path):
     Image.fromarray(sunflow_image()).save(tmp_path / "sf.png")
     package = write_package(tmp_path / "in" / "c1", "c1")
@@ -969,6 +986,24 @@ def test_UC_41_compare_case_copies_the_yafaray_reference_or_notes_why_not(tmp_pa
     assert case.yafaray_png is None
     report = compare.compare_case(case, tmp_path / "run3", render=render)
     assert [note for note in report["notes"] if note.startswith("YafaRay: not available")]
+
+
+def test_UC_41_compare_case_keeps_case_json_and_yafarays_facts_in_the_run_folder(tmp_path):
+    case_json = tmp_path / "cases" / "c1" / "case.json"
+    write_package(case_json.parent, "c1")
+    case_json.write_text(json.dumps({"id": "c1", "export_s": 2.5, "yafarayJson": "C:\\yf.json"}), encoding="utf-8")
+    (tmp_path / "yf.json").write_text('{"seconds": 9.0}', encoding="utf-8")
+    (case,) = compare.read_cases(tmp_path / "cases", convert={"C:\\yf.json": tmp_path / "yf.json"}.__getitem__)
+    assert case.yafaray_json == tmp_path / "yf.json"
+    radiance = np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)
+    compare.compare_case(case, tmp_path / "run", fake_renderer([], radiance))
+    assert (tmp_path / "run" / "c1" / "case.json").read_bytes() == case_json.read_bytes()
+    assert (tmp_path / "run" / "c1" / "yafaray.json").read_bytes() == (tmp_path / "yf.json").read_bytes()
+
+    (tmp_path / "yf.json").unlink()  # named but not there: nothing is copied, nothing fails
+    report = compare.compare_case(case, tmp_path / "run2", fake_renderer([], radiance))
+    assert not (tmp_path / "run2" / "c1" / "yafaray.json").exists()
+    assert not compare.case_failed("c1", report)
 
 
 def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):

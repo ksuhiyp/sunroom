@@ -114,8 +114,8 @@ public final class ComparisonCases {
   /**
    * The README comparison's homes, in order, each with the saved camera its two images are taken from
    * ({@link SavedCamera}: a stored point of view's name, {@link SavedCamera#HOME_CAMERA} or
-   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates} (30 Dec 2026); a README case of a home with no
-   * camera (null) fails when it is run, saying so ({@link Case#applyTo}).
+   * {@link SavedCamera#OBSERVER_CAMERA}), filled in from Suhayb's pick among the {@link #candidates} (30 Dec 2026); a
+   * README case of a home with no camera (null) fails when it is run, saying so ({@link Case#applyTo}).
    */
   static final Map<String, String> README_CAMERAS;
 

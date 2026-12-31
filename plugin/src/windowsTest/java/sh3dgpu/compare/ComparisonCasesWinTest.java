@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.j3d.AbstractPhotoRenderer;
@@ -983,6 +984,13 @@ class ComparisonCasesWinTest {
    */
   @Test
   void readme_candidates_are_every_camera_each_home_saves() throws Exception {
+    for (Case readme : ComparisonCases.readme(GOLDEN)) {
+      // modern-flat is a required golden home; the other three are optional, and a fresh checkout has none of them
+      if (!readme.id().startsWith("readme-modern-flat-")) {
+        assumeTrue(Files.isRegularFile(readme.homeFile()),
+            readme.homeFile().getFileName() + " is missing: run golden/fetch.py --all");
+      }
+    }
     List<Case> candidates = ComparisonCases.candidates(GOLDEN);
     List<String> expected = new ArrayList<String>();
     List<String> labels = new ArrayList<String>();

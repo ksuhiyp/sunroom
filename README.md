@@ -103,9 +103,9 @@ GPU). The strip on each half names the renderer, its quality, its samples per pi
 YafaRay's time runs from Sweet Home 3D building its scene to the written image. Sunroom's runs from exporting the
 scene out of Sweet Home 3D to the written image (scene load, render, denoise), with a new renderer process for each
 image. The PC has an AMD Ryzen 9 5900X (12 cores, 24 threads) and an NVIDIA RTX 3070 Ti, and no other render or
-build was running. At Sweet Home 3D's best photo quality, YafaRay does not trace light bouncing between surfaces: it
-uses direct lighting only, though it still follows light through glass and in mirrors. Sunroom traces light as it
-bounces from surface to surface.
+build was running. At Sweet Home 3D's best photo quality, YafaRay does not trace light bouncing between surfaces: its
+lighting method is direct lighting, though it still follows light through glass and in mirrors. Sunroom traces light
+as it bounces from surface to surface.
 
 - By day, each image has the camera's own date and time if the sun is then at least 15° up, else 14:00 that day.
   Each home keeps its own ceiling light setting (Modern flat's is on).

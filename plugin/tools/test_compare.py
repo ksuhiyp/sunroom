@@ -988,6 +988,24 @@ def test_UC_41_compare_case_copies_the_yafaray_reference_or_notes_why_not(tmp_pa
     assert [note for note in report["notes"] if note.startswith("YafaRay: not available")]
 
 
+def test_UC_41_compare_case_keeps_case_json_and_yafarays_facts_in_the_run_folder(tmp_path):
+    case_json = tmp_path / "cases" / "c1" / "case.json"
+    write_package(case_json.parent, "c1")
+    case_json.write_text(json.dumps({"id": "c1", "export_s": 2.5, "yafarayJson": "C:\\yf.json"}), encoding="utf-8")
+    (tmp_path / "yf.json").write_text('{"seconds": 9.0}', encoding="utf-8")
+    (case,) = compare.read_cases(tmp_path / "cases", convert={"C:\\yf.json": tmp_path / "yf.json"}.__getitem__)
+    assert case.yafaray_json == tmp_path / "yf.json"
+    radiance = np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)
+    compare.compare_case(case, tmp_path / "run", fake_renderer([], radiance))
+    assert (tmp_path / "run" / "c1" / "case.json").read_bytes() == case_json.read_bytes()
+    assert (tmp_path / "run" / "c1" / "yafaray.json").read_bytes() == (tmp_path / "yf.json").read_bytes()
+
+    (tmp_path / "yf.json").unlink()  # named but not there: nothing is copied, nothing fails
+    report = compare.compare_case(case, tmp_path / "run2", fake_renderer([], radiance))
+    assert not (tmp_path / "run2" / "c1" / "yafaray.json").exists()
+    assert not compare.case_failed("c1", report)
+
+
 def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):
     """The white wall's bars come from the day cases (Plan 3 Task 14): a night case's wall is darker by design, so it
     gets the figure but no mark."""

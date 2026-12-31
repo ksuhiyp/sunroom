@@ -92,7 +92,7 @@ GPU). The strip on each half names the renderer, its quality, its samples per pi
 | Home | Light | YafaRay | Sunroom | Sunroom is |
 | --- | --- | --- | --- | --- |
 | House based on a factory | Day | 20.7 s | 34.5 s | 1.7× slower |
-| House based on a factory | Night | 29.1 s | 28.9 s | 1.01× faster |
+| House based on a factory | Night | 29.1 s | 28.9 s | about the same |
 | Georgia | Day | 1 min 21 s | 46.6 s | 1.7× faster |
 | Georgia | Night | 1 min 35 s | 40.6 s | 2.3× faster |
 | Modern flat | Day | 2 min 37 s | 25.2 s | 6.2× faster |
@@ -102,15 +102,18 @@ GPU). The strip on each half names the renderer, its quality, its samples per pi
 
 YafaRay's time runs from Sweet Home 3D building its scene to the written image. Sunroom's runs from exporting the
 scene out of Sweet Home 3D to the written image (scene load, render, denoise), with a new renderer process for each
-image. The PC has an AMD Ryzen 9 5900X (12 cores, 24 threads) and an NVIDIA RTX 3070 Ti, and nothing else was
-running.
+image. The PC has an AMD Ryzen 9 5900X (12 cores, 24 threads) and an NVIDIA RTX 3070 Ti, and no other render or
+build was running. At Sweet Home 3D's best photo quality, YafaRay does not trace light bouncing between surfaces: it
+uses direct lighting only, though it still follows light through glass and in mirrors. Sunroom traces light as it
+bounces from surface to surface.
 
 - By day, each image has the camera's own date and time if the sun is then at least 15° up, else 14:00 that day.
+  Each home keeps its own ceiling light setting (Modern flat's is on).
 - By night, it is 23:00 on the camera's date, with the ceiling light on.
 
-At night, YafaRay still draws the home's sky at full brightness, so its windows (and Georgia's backdrop) look like
-day. Sunroom darkens the sky seen through windows, but not yet a sky picture seen directly, as on Georgia's patio
-([backlog](docs/backlog.html) item BL-268).
+Where a sky picture shows through a window or behind the home (Modern Office, Georgia), YafaRay draws it at full
+brightness at night, so it looks like day. Sunroom darkens the sky seen through windows, but not yet a sky picture
+seen directly, as on Georgia's patio ([backlog](docs/backlog.html) item BL-268).
 
 The homes are from sweethome3d.com, and the images are shown with eTeks' permission. They are not under this
 repository's licences: see [LICENSES/LicenseRef-Golden-Renders.txt](LICENSES/LicenseRef-Golden-Renders.txt).

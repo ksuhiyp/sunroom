@@ -249,8 +249,8 @@ class Case:
 
 def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str], Path] | None = None) -> list[Case]:
     """The cases under `root` (`<id>/case.json` beside the package), in the order of `ids` or by id. `convert` turns the
-    Windows paths of `sunflowPng`, `yafarayPng` and `yafarayJson` (optional: null, or absent from an older case.json) into
-    ones that WSL opens (default `wslpath -u`)."""
+    Windows paths of `sunflowPng`, `yafarayPng` and `yafarayJson` (optional: null, or absent from an older case.json)
+    into ones that WSL opens (default `wslpath -u`)."""
     convert = convert or wsl_path
     cases = {}
     for case_json in sorted(Path(root).glob("*/case.json")):
@@ -271,10 +271,11 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     """Renders the case into `run/<id>/gpu/` with `render(package, folder)` (which returns the renderer's `done` event
     and leaves final.png and final.npz in `folder`) and writes its three images, and YafaRay's as `yafaray.png` when the
     case has one (else a note says why not; it never fails the case). The case's `case.json` and YafaRay's facts (as
-    `yafaray.json`) are kept in `run/<id>/` too, when there are any (`readme_pairs.py` reads them). Returns its report entry; a case that cannot be
-    rendered or compared gets None numbers and says why in `notes`. A case without its SunFlow image (case.json's
-    `sunflowNote`, or no file; BL-006) is rendered as usual, with `noReference` true, no `matchedEV`, patch ratios or
-    gpu-fixed.png, and the note `no reference: <why>`; it fails only when its GPU render fails (`case_failed`)."""
+    `yafaray.json`) are kept in `run/<id>/` too, when there are any (`readme_pairs.py` reads them). Returns its report
+    entry; a case that cannot be rendered or compared gets None numbers and says why in `notes`. A case without its
+    SunFlow image (case.json's `sunflowNote`, or no file; BL-006) is rendered as usual, with `noReference` true, no
+    `matchedEV`, patch ratios or gpu-fixed.png, and the note `no reference: <why>`; it fails only when its GPU render
+    fails (`case_failed`)."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": [],
               "samples": None, "times": None, "deviceName": None, "wall_s": None, "noGlow": None,

@@ -2,6 +2,7 @@
 """readme_pairs.py: the README's side-by-side images and times table, from a small fake comparison run."""
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -62,6 +63,22 @@ def test_composites_keep_the_pixels_and_darken_the_strip(tmp_path, capsys):
         f"{case_id}: yafaray 1 min 40 s · sunroom 10.0 s · 10.00x" for case_id in CASES]
 
 
+def test_each_half_carries_its_own_renderers_watermark(tmp_path, monkeypatch):
+    write_run(tmp_path / "run")
+    drawn = []
+
+    def spy(image, lines):
+        drawn.append((image.getpixel((0, 0)), lines[0]))
+        return Image.new("RGB", image.size, (255, 0, 0) if lines[0].startswith("YafaRay") else (0, 255, 0))
+
+    monkeypatch.setattr(readme_pairs, "watermark", spy)
+    assert run_tool(tmp_path) == 0
+    assert drawn == [((200, 100, 50), "YafaRay · best quality"), ((255, 255, 255), "Sunroom · High")] * len(CASES)
+    image = pixels(tmp_path / "out" / f"{CASES[0]}.jpg")
+    assert np.abs(image[H // 2, W // 2] - (255, 0, 0)).max() <= 12
+    assert np.abs(image[H // 2, W + GAP + W // 2] - (0, 255, 0)).max() <= 12
+
+
 def test_times_json_has_the_totals_and_speedup(tmp_path):
     write_run(tmp_path / "run")
     assert run_tool(tmp_path) == 0
@@ -105,6 +122,41 @@ def test_a_broken_case_is_named_and_the_other_is_written(tmp_path, capsys, broke
     assert not (tmp_path / "out" / f"{CASES[0]}.jpg").exists()
     assert not list((tmp_path / "keep").glob(f"{CASES[0]}*"))
     assert (tmp_path / "out" / f"{CASES[1]}.jpg").is_file()
+    assert [case["id"] for case in json.loads((tmp_path / "out" / "times.json").read_text())] == [CASES[1]]
+
+
+def test_a_failed_case_leaves_no_file_of_an_earlier_run(tmp_path):
+    run = write_run(tmp_path / "run")
+    keep = tmp_path / "keep"
+    assert run_tool(tmp_path, "--keep", str(keep)) == 0
+    (run / CASES[0] / "yafaray.png").unlink()
+    assert run_tool(tmp_path, "--keep", str(keep)) == 1
+    assert not (tmp_path / "out" / f"{CASES[0]}.jpg").exists()
+    assert sorted(path.name for path in keep.iterdir()) == [f"{CASES[1]}-sunroom.png", f"{CASES[1]}-yafaray.png"]
+    assert (tmp_path / "out" / f"{CASES[1]}.jpg").is_file()
+    (run / CASES[1] / "yafaray.png").unlink()
+    assert run_tool(tmp_path, "--keep", str(keep)) == 1
+    assert not (tmp_path / "out" / "sheet.jpg").exists()
+
+
+@pytest.mark.parametrize("step", ["copy", "save"])
+def test_a_case_that_cannot_be_written_is_named_and_the_other_is_written(tmp_path, capsys, monkeypatch, step):
+    write_run(tmp_path / "run")
+    copy, save = shutil.copyfile, Image.Image.save
+
+    def refuse(target):
+        if Path(str(target)).name.startswith(CASES[0]):
+            raise PermissionError("read-only")
+
+    if step == "copy":
+        monkeypatch.setattr(shutil, "copyfile", lambda source, target: refuse(target) or copy(source, target))
+    else:
+        monkeypatch.setattr(Image.Image, "save", lambda image, target, *a, **k: refuse(target) or
+                            save(image, target, *a, **k))
+    assert run_tool(tmp_path, "--keep", str(tmp_path / "keep")) == 1
+    assert capsys.readouterr().err == f"readme_pairs: {CASES[0]}: read-only\n"
+    assert not (tmp_path / "out" / f"{CASES[0]}.jpg").exists()
+    assert not list((tmp_path / "keep").glob(f"{CASES[0]}*"))
     assert [case["id"] for case in json.loads((tmp_path / "out" / "times.json").read_text())] == [CASES[1]]
 
 

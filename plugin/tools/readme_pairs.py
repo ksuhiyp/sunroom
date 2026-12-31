@@ -6,8 +6,8 @@
 Takes every `readme-*` case of `RUN/report.json`, in its order. Writes per case `DIR/<id>.jpg` (YafaRay left, Sunroom
 right, each with its renderer, quality, samples per pixel, device and time), then `DIR/sheet.jpg` (a contact sheet) and
 `DIR/times.json`. YafaRay's time is its `seconds` (scene build, render, PNG write); Sunroom's is `export_s + wall_s`.
-`--keep DIR` also copies both original images byte for byte. A case with something missing is named on stderr and left
-out; exit 1 then.
+`--keep DIR` also copies both original images byte for byte. A case with something missing, or whose images cannot be
+copied or saved, is named on stderr and left out, and its files of an earlier run are deleted; exit 1 then.
 """
 import argparse
 import hashlib
@@ -125,13 +125,27 @@ def composite(run: Path, record: dict, cpu: str) -> Image.Image:
     return out
 
 
+def kept_copies(case_id: str, keep: Path) -> list[tuple[Path, str]]:
+    """Each copy `--keep` makes of the case, with the name of the image it is a copy of."""
+    return [(keep / f"{case_id}-yafaray.png", "yafaray.png"), (keep / f"{case_id}-sunroom.png", "gpu-auto.png")]
+
+
 def keep_originals(run: Path, case_id: str, keep: Path) -> None:
     keep.mkdir(parents=True, exist_ok=True)
-    for name, source in (("yafaray", "yafaray.png"), ("sunroom", "gpu-auto.png")):
-        original, copy = run / case_id / source, keep / f"{case_id}-{name}.png"
+    for copy, source in kept_copies(case_id, keep):
+        original = run / case_id / source
         shutil.copyfile(original, copy)
         if hashlib.sha256(copy.read_bytes()).digest() != hashlib.sha256(original.read_bytes()).digest():
             raise Missing(f"an exact copy of {source} at {copy}")
+
+
+def remove_stale(paths: list[Path]) -> None:
+    """Deletes what an earlier run wrote, so that a reused folder never shows it as this run's."""
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"readme_pairs: cannot delete the stale {path} ({type(error).__name__})", file=sys.stderr)
 
 
 def contact_sheet(composites: list[tuple[str, Image.Image]]) -> Image.Image:
@@ -180,17 +194,21 @@ def main(argv=None) -> int:
             image = composite(run, record, args.cpu)
             if keep is not None:
                 keep_originals(run, case_id, keep)
-        except Missing as error:
+            image.save(out / f"{case_id}.jpg", quality=args.jpeg_quality, optimize=True)
+        except (Missing, OSError) as error:
             print(f"readme_pairs: {case_id}: {error}", file=sys.stderr)
             failed = True
+            copies = [] if keep is None else [copy for copy, _ in kept_copies(case_id, keep)]
+            remove_stale([out / f"{case_id}.jpg", *copies])
             continue
-        image.save(out / f"{case_id}.jpg", quality=args.jpeg_quality, optimize=True)
         records.append(record)
         composites.append((case_id, image))
         print(f"{case_id}: yafaray {format_time(record['yafaray']['seconds'])} · "
               f"sunroom {format_time(record['sunroom']['total_s'])} · {record['speedup']:.2f}x")
     if composites:
         contact_sheet(composites).save(out / "sheet.jpg", quality=args.jpeg_quality, optimize=True)
+    else:
+        remove_stale([out / "sheet.jpg"])
     (out / "times.json").write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 1 if failed else 0
 

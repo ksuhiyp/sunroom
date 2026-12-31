@@ -277,10 +277,10 @@ def _previous_renderer(ctx: Context) -> str | None:
 
 def _previous_folder(ctx: Context, hashes: set) -> list[str]:
     """GATE/previous: a symlink to each case folder of the previous run (a folder holding gpu/final.npz; a comparison
-    run's `gpu/` holds no case.json, since compare.py copies every package file but it there), leaving out a case whose home hash,
-    from its case.json or its report.json entry (`homeSha256`, recorded since Plan 8), is no longer any home's; with
-    no hash recorded, a case of the local homes file is left out (its content changes as Suhayb works on it), a golden
-    case (pinned by scenes.json's SHA-256, which preflight checks) is linked. Returns the ids left out."""
+    run's `gpu/` holds no case.json, since compare.py copies every package file but it there), leaving out a case whose
+    home hash, from its case.json or its report.json entry (`homeSha256`, recorded since Plan 8), is no longer any
+    home's; with no hash recorded, a case of the local homes file is left out (its content changes as Suhayb works on
+    it), a golden case (pinned by scenes.json's SHA-256, which preflight checks) is linked. Returns the ids left out."""
     folder = ctx.gate / "previous"
     if folder.exists():
         for link in folder.iterdir():

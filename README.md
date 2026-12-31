@@ -111,9 +111,9 @@ as it bounces from surface to surface.
   Each home keeps its own ceiling light setting (Modern flat's is on).
 - By night, it is 23:00 on the camera's date, with the ceiling light on.
 
-Where a sky picture shows through a window or behind the home (Modern Office, Georgia), YafaRay draws it at full
-brightness at night, so it looks like day. Sunroom darkens the sky seen through windows, but not yet a sky picture
-seen directly, as on Georgia's patio ([backlog](docs/backlog.html) item BL-268).
+Where a sky picture shows through a window or behind the home (the factory house, Georgia, Modern Office), YafaRay draws
+it at full brightness at night, so it looks like day. Sunroom darkens the sky seen through windows, but not yet a sky
+picture seen directly, as on Georgia's patio ([backlog](docs/backlog.html) item BL-268).
 
 The homes are from sweethome3d.com, and the images are shown with eTeks' permission. They are not under this
 repository's licences: see [LICENSES/LicenseRef-Golden-Renders.txt](LICENSES/LicenseRef-Golden-Renders.txt).

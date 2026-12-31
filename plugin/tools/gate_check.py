@@ -54,7 +54,8 @@ DEFAULT_PREVIOUS = "20261129-231803"  # Plan 7's comparison run (renderer 0.8.0,
 DEFAULT_PREVIOUS_RENDERER = "0.8.0"
 FLAKES = REPO / "config" / "gate-flakes.json"
 JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle runs on Temurin 21 (CLAUDE.md, Build and test plugin)
-PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_look_pages.py",
+PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_readme_pairs.py",
+                "plugin/tools/test_look_pages.py",
                 "plugin/tools/test_lamp_views.py", "plugin/tools/test_gate_page.py", "plugin/tools/test_gate_check.py",
                 "plugin/tools/test_freeze_home.py", "plugin/tools/test_eye_questions.py",
                 "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py",

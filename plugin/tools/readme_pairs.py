@@ -6,6 +6,7 @@
 Takes every `readme-*` case of `RUN/report.json`, in its order. Writes per case `DIR/<id>.jpg` (YafaRay left, Sunroom
 right, each with its renderer, quality, samples per pixel, device and time), then `DIR/sheet.jpg` (a contact sheet) and
 `DIR/times.json`. YafaRay's time is its `seconds` (scene build, render, PNG write); Sunroom's is `export_s + wall_s`.
+YafaRay at HIGH goes with the run's preset `high`, and at LOW with `draft`.
 `--keep DIR` also copies both original images byte for byte. A case with something missing, or whose images cannot be
 copied or saved, is named on stderr and left out, and its files of an earlier run are deleted; exit 1 then.
 """
@@ -24,6 +25,7 @@ GAP, GAP_COLOUR = 8, "#111111"
 STRIP_ALPHA = round(0.55 * 255)
 CAPTION_COLOUR = "#222222"
 QUALITIES = {"HIGH": "best quality", "LOW": "low quality"}
+PRESETS = {"HIGH": "high", "LOW": "draft"}  # the Sunroom preset each YafaRay quality is put beside
 
 
 class Missing(Exception):
@@ -95,6 +97,9 @@ def case_record(run: Path, case_id: str, report: dict, preset: str | None) -> di
                       "yafaray.json")
     if yafaray["quality"] not in QUALITIES:
         raise Missing(f"yafaray.json quality HIGH or LOW (it is {yafaray['quality']!r})")
+    if preset != PRESETS[yafaray["quality"]]:
+        raise Missing(f"yafaray.json quality {yafaray['quality']} beside preset {PRESETS[yafaray['quality']]} "
+                      f"(report.json preset is {preset!r})")
     export_s = _fields(_read_json(folder / "case.json"), ("export_s",), "case.json")["export_s"]
     found = _fields(report, ("samples", "wall_s", "deviceName", "times"), "report.json")
     times = _fields(found["times"], ("render_s", "load_s", "denoise_s"), "report.json times")

@@ -160,6 +160,19 @@ def test_a_case_that_cannot_be_written_is_named_and_the_other_is_written(tmp_pat
     assert [case["id"] for case in json.loads((tmp_path / "out" / "times.json").read_text())] == [CASES[1]]
 
 
+@pytest.mark.parametrize("quality, preset, paired", [("HIGH", "high", True), ("LOW", "draft", True),
+                                                     ("HIGH", "draft", False), ("LOW", "high", False)])
+def test_yafaray_quality_and_the_sunroom_preset_must_pair(tmp_path, capsys, quality, preset, paired):
+    run = write_run(tmp_path / "run", preset=preset)
+    for case_id in CASES:
+        facts = json.loads((run / case_id / "yafaray.json").read_text(encoding="utf-8"))
+        (run / case_id / "yafaray.json").write_text(json.dumps({**facts, "quality": quality}), encoding="utf-8")
+    assert run_tool(tmp_path) == (0 if paired else 1)
+    assert (tmp_path / "out" / f"{CASES[0]}.jpg").exists() == paired
+    error = capsys.readouterr().err
+    assert error == "" if paired else f"{CASES[0]}: yafaray.json quality {quality} beside preset" in error
+
+
 def test_a_run_without_a_preset_fails_every_case(tmp_path, capsys):
     write_run(tmp_path / "run", preset=None)
     assert run_tool(tmp_path) == 1

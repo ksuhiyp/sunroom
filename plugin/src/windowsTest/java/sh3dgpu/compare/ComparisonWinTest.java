@@ -103,7 +103,7 @@ import sh3dgpu.exporter.PackageCheck;
  * {@code case.json} also has a {@code view} block: the rule, the room and the camera it chose.
  *
  * <p>With {@code -Dsunroom.compare.readme=true} the cases are {@link ComparisonCases#readme}: the README's comparison of
- * SunFlow and Sunroom, four gallery homes from one saved camera each, by day and by night, at 1280 x 720 for both
+ * SunFlow and Sunroom, four gallery homes from one saved camera each, by day and by night, at 640 x 360 for both
  * engines (the case's {@link Case#size}, not its lens's shape), the GPU package at preset {@code high}; SunFlow as for
  * every case, cached by its reference name, and no YafaRay ({@code yafarayNote} {@link #README_NOTE}). Such a case's
  * {@code case.json} has a {@code camera} block: the saved camera's label, its kind, place, angles and lens, its own

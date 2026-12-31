@@ -93,10 +93,14 @@ public final class ComparisonCases {
   static final double README_DAY_MIN_ELEVATION_DEG = 15;
   /** The hour {@link #DAYLIGHT} sets, on the camera's own date, when the sun is lower than that at the camera's time. */
   static final int README_DAY_FALLBACK_HOUR = 14;
-  /** The README comparison's image, for SunFlow and the GPU alike: 16:9 (Suhayb, 30 Dec 2026). */
-  public static final int README_WIDTH = 1280;
-  public static final int README_HEIGHT = 720;
-  /** A candidate view's preview ({@link #candidates}): the README's 16:9 at half its size. */
+  /**
+   * The README comparison's image, for SunFlow and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), at 640 x 360 since
+   * 31 Dec 2026 (Suhayb: half of the 1280 x 720 first chosen, whose SunFlow images ran for hours on the flat and the
+   * office).
+   */
+  public static final int README_WIDTH = 640;
+  public static final int README_HEIGHT = 360;
+  /** A candidate view's preview ({@link #candidates}): 16:9 at 640 x 360, the README's size since 31 Dec 2026. */
   public static final int CANDIDATE_WIDTH = 640;
   public static final int CANDIDATE_HEIGHT = 360;
   /** The quality presets of the packages: the comparison's, the README's (High) and the candidates' (Draft). */

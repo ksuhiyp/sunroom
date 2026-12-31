@@ -813,11 +813,11 @@ class ComparisonCasesWinTest {
 
   /**
    * {@code readme()} is the README comparison's four homes, in order, each by day ({@link ComparisonCases#DAYLIGHT}, the
-   * home's own ceiling setting) and by night (the ceiling light on), at 1280 x 720 with the package at High, from the
+   * home's own ceiling setting) and by night (the ceiling light on), at 640 x 360 with the package at High, from the
    * saved camera of {@code README_CAMERAS}; none of them is in {@code all()}.
    */
   @Test
-  void readme_cases_are_four_homes_by_day_and_by_night_at_1280_x_720() throws Exception {
+  void readme_cases_are_four_homes_by_day_and_by_night_at_640_x_360() throws Exception {
     List<String> homes = Arrays.asList("factory-house", "georgia", "modern-flat", "modern-office");
     assertEquals(homes, new ArrayList<String>(ComparisonCases.README_CAMERAS.keySet()), "the README's homes, in order");
     List<String> expected = new ArrayList<String>();
@@ -847,7 +847,7 @@ class ComparisonCasesWinTest {
       assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAYLIGHT, comparison.variant(), comparison.id());
       assertEquals(night ? Boolean.TRUE : null, comparison.ceilingLights(),
           comparison.id() + ": the ceiling light on at night, the home's own setting by day");
-      assertArrayEquals(new int[] {1280, 720}, comparison.size(), comparison.id());
+      assertArrayEquals(new int[] {640, 360}, comparison.size(), comparison.id());
       assertEquals("high", comparison.preset(), comparison.id());
       assertNotNull(comparison.savedCamera(), comparison.id());
       assertEquals(ComparisonCases.README_CAMERAS.get(home), comparison.savedCamera().label(), comparison.id());

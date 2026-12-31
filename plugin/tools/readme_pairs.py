@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from compare import local_path
 
-GAP, GAP_COLOUR = 8, "#111111"
+GAP, GAP_COLOUR = 8, "#111111"  # the gap at 540 rows high; it grows with the image (gap_for)
 STRIP_ALPHA = round(0.55 * 255)
 CAPTION_COLOUR = "#222222"
 QUALITIES = {"HIGH": "best quality", "LOW": "low quality"}
@@ -30,6 +30,12 @@ PRESETS = {"HIGH": "high", "LOW": "draft"}  # the Sunroom preset each YafaRay qu
 
 class Missing(Exception):
     """What a case lacks."""
+
+
+def gap_for(height: int) -> int:
+    """The dark gap between the halves: `GAP` at 540 rows or fewer, growing with the image, so a Full HD pair shown
+    at a page's width keeps a visible gap."""
+    return max(GAP, round(GAP * height / 540))
 
 
 def format_time(seconds: float) -> str:
@@ -124,8 +130,9 @@ def composite(run: Path, record: dict, cpu: str) -> Image.Image:
     if left.size != right.size:
         raise Missing(f"images of one size (yafaray.png {left.size}, gpu-auto.png {right.size})")
     width, height = left.size
-    out = Image.new("RGB", (2 * width + GAP, height), GAP_COLOUR)
-    for x, (image, lines) in zip((0, width + GAP), halves):
+    gap = gap_for(height)
+    out = Image.new("RGB", (2 * width + gap, height), GAP_COLOUR)
+    for x, (image, lines) in zip((0, width + gap), halves):
         out.paste(watermark(image, lines), (x, 0))
     return out
 

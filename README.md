@@ -61,8 +61,8 @@ sweethome3d.com, and the images are shown with eTeks' permission. They are not u
 
 ## Compared with YafaRay
 
-Each image below is one home seen from the same camera, at 960 × 540 pixels. On the left is Sweet Home 3D's own
-YafaRay renderer at its best photo quality (Sweet Home 3D 7.6.1, on the CPU), on the right Sunroom at High (on the
+Each image below is one home seen from the same camera, at 1920 × 1080 pixels (Full HD). On the left is Sweet Home
+3D's own YafaRay renderer at its best photo quality (Sweet Home 3D 7.6.1, on the CPU), on the right Sunroom at High (on the
 GPU). The strip on each half names the renderer, its quality, its samples per pixel and its time.
 
 **House based on a factory**, by @margauxda7. Home: [sweethome3d.com gallery](https://www.sweethome3d.com/gallery/).
@@ -91,14 +91,14 @@ GPU). The strip on each half names the renderer, its quality, its samples per pi
 
 | Home | Light | YafaRay | Sunroom | Sunroom is |
 | --- | --- | --- | --- | --- |
-| House based on a factory | Day | 20.7 s | 34.5 s | 1.7× slower |
-| House based on a factory | Night | 29.1 s | 28.9 s | about the same |
-| Georgia | Day | 1 min 21 s | 46.6 s | 1.7× faster |
-| Georgia | Night | 1 min 35 s | 40.6 s | 2.3× faster |
-| Modern flat | Day | 2 min 37 s | 25.2 s | 6.2× faster |
-| Modern flat | Night | 2 min 36 s | 25.8 s | 6.1× faster |
-| Modern Office | Day | 1 min 36 s | 19.8 s | 4.9× faster |
-| Modern Office | Night | 1 min 38 s | 19.0 s | 5.1× faster |
+| House based on a factory | Day | 32.3 s | 1 min 9 s | 2.1× slower |
+| House based on a factory | Night | 44.8 s | 1 min 5 s | 1.4× slower |
+| Georgia | Day | 3 min 56 s | 1 min 14 s | 3.2× faster |
+| Georgia | Night | 4 min 34 s | 1 min 6 s | 4.1× faster |
+| Modern flat | Day | 9 min 37 s | 1 min 3 s | 9.1× faster |
+| Modern flat | Night | 9 min 26 s | 1 min 5 s | 8.7× faster |
+| Modern Office | Day | 5 min 56 s | 52.7 s | 6.8× faster |
+| Modern Office | Night | 5 min 53 s | 50.7 s | 7.0× faster |
 
 YafaRay's time runs from Sweet Home 3D building its scene to the written image. Sunroom's runs from exporting the
 scene out of Sweet Home 3D to the written image (scene load, render, denoise), with a new renderer process for each

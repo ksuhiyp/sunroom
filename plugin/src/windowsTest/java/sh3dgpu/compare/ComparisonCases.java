@@ -95,11 +95,12 @@ public final class ComparisonCases {
   /** The hour {@link #DAYLIGHT} sets, on the camera's own date, when the sun is lower than that at the camera's time. */
   static final int README_DAY_FALLBACK_HOUR = 14;
   /**
-   * The README comparison's image, for YafaRay and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), at 960 x 540 since
-   * 31 Dec 2026 (Suhayb: half of Full HD; it was 1280 x 720, then 640 x 360 the same day).
+   * The README comparison's image, for YafaRay and the GPU alike: 16:9 (Suhayb, 30 Dec 2026), Full HD since
+   * 31 Dec 2026 (Suhayb, after the 960 x 540 pass: at a larger size YafaRay's time grows with its pixels while the
+   * GPU's fixed costs do not; it was 1280 x 720, then 640 x 360, then 960 x 540 the same day).
    */
-  public static final int README_WIDTH = 960;
-  public static final int README_HEIGHT = 540;
+  public static final int README_WIDTH = 1920;
+  public static final int README_HEIGHT = 1080;
   /** A candidate view's preview ({@link #candidates}): 16:9 at 640 x 360. */
   public static final int CANDIDATE_WIDTH = 640;
   public static final int CANDIDATE_HEIGHT = 360;

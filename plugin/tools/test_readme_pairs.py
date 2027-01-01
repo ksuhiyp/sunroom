@@ -100,6 +100,11 @@ def test_captions():
     assert readme_pairs.sunroom_lines(sunroom) == ("Sunroom · Draft", "64 samples/px · RTX 3070 Ti · 3 min 12 s")
 
 
+
+@pytest.mark.parametrize("height, gap", [(54, 8), (540, 8), (720, 11), (1080, 16)])
+def test_the_gap_grows_with_the_image(height, gap):
+    assert readme_pairs.gap_for(height) == gap
+
 @pytest.mark.parametrize("seconds, text", [(14.23, "14.2 s"), (192.4, "3 min 12 s"), (3900, "1 h 05 min"),
                                            (59.97, "1 min 0 s")])
 def test_format_time(seconds, text):

@@ -815,11 +815,11 @@ class ComparisonCasesWinTest {
 
   /**
    * {@code readme()} is the README comparison's four homes, in order, each by day ({@link ComparisonCases#DAYLIGHT}, the
-   * home's own ceiling setting) and by night (the ceiling light on), at 960 x 540 with the package at High, from the
+   * home's own ceiling setting) and by night (the ceiling light on), at 1920 x 1080 with the package at High, from the
    * saved camera of {@code README_CAMERAS}; none of them is in {@code all()}.
    */
   @Test
-  void readme_cases_are_four_homes_by_day_and_by_night_at_960_x_540() throws Exception {
+  void readme_cases_are_four_homes_by_day_and_by_night_at_1920_x_1080() throws Exception {
     List<String> homes = Arrays.asList("factory-house", "georgia", "modern-flat", "modern-office");
     assertEquals(homes, new ArrayList<String>(ComparisonCases.README_CAMERAS.keySet()), "the README's homes, in order");
     List<String> expected = new ArrayList<String>();
@@ -849,7 +849,7 @@ class ComparisonCasesWinTest {
       assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAYLIGHT, comparison.variant(), comparison.id());
       assertEquals(night ? Boolean.TRUE : null, comparison.ceilingLights(),
           comparison.id() + ": the ceiling light on at night, the home's own setting by day");
-      assertArrayEquals(new int[] {960, 540}, comparison.size(), comparison.id());
+      assertArrayEquals(new int[] {1920, 1080}, comparison.size(), comparison.id());
       assertEquals("high", comparison.preset(), comparison.id());
       assertEquals(AbstractPhotoRenderer.Quality.HIGH, comparison.referenceQuality(), comparison.id());
       assertNotNull(comparison.savedCamera(), comparison.id());
@@ -878,7 +878,7 @@ class ComparisonCasesWinTest {
       assertEquals("draft", quick.preset(), quick.id());
       assertEquals(AbstractPhotoRenderer.Quality.LOW, quick.referenceQuality(), quick.id());
       assertArrayEquals(full.size(), quick.size(), quick.id());
-      assertEquals(full.referenceName(960, 540) + "-qlow", quick.referenceName(960, 540), quick.id());
+      assertEquals(full.referenceName(1920, 1080) + "-qlow", quick.referenceName(1920, 1080), quick.id());
     }
   }
 

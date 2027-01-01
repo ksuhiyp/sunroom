@@ -29,7 +29,7 @@ reference: `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.co
 
 `georgia` (Villas, by @AeowynFraser) joined on 30 Dec 2026 for the README's comparison of YafaRay and Sunroom, with
 `factory-house`, `modern-flat` and `modern-office`: never in `ComparisonCases.all()` either, each home by day and by
-night from one saved camera at 960 × 540 (`ComparisonCases.readme()`, `README_CAMERAS`):
+night from one saved camera at 1920 × 1080 (`ComparisonCases.readme()`, `README_CAMERAS`):
 `plugin/tools/windows_test.sh --select ComparisonWinTest -Dsunroom.compare.readme=true`. The cameras are picked
 from Draft previews of every camera each home saves (`ComparisonCases.candidates()`, 640 × 360, no reference):
 `-Dsunroom.compare.readme=candidates`, then `compare.py --preset draft`.
